@@ -1,6 +1,8 @@
 import { User } from '../models/User.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { RefreshToken } from '../models/RefreshToken.js';
 import { hashPassword, formatSafeUser } from '../utils/tokenUtils.js';
+import { isValidObjectId } from '../utils/securityUtils.js';
 import {
   createStaffSchema,
   updateStaffRoleSchema,
@@ -43,7 +45,7 @@ export async function createStaff(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -119,13 +121,19 @@ export async function createStaff(req, res, next) {
 export async function updateStaffRole(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid staff ID format.' },
+      });
+    }
     const parseResult = updateStaffRoleSchema.safeParse(req.body);
     if (!parseResult.success) {
       return res.status(400).json({
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
         },
       });
     }
@@ -184,13 +192,19 @@ export async function updateStaffRole(req, res, next) {
 export async function updateStaffStatus(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid staff ID format.' },
+      });
+    }
     const parseResult = updateStaffStatusSchema.safeParse(req.body);
     if (!parseResult.success) {
       return res.status(400).json({
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
         },
       });
     }
@@ -217,6 +231,14 @@ export async function updateStaffStatus(req, res, next) {
 
     staff.active = active;
     await staff.save();
+
+    // Revoke all active refresh sessions immediately when deactivating a staff member
+    if (!active) {
+      await RefreshToken.updateMany(
+        { userId: staff._id, revokedAt: null },
+        { revokedAt: new Date() }
+      );
+    }
 
     // Audit log
     await AuditLog.create({

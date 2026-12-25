@@ -1,17 +1,17 @@
-import { z } from 'zod';
+import { z } from '../config/zod.js';
 import { PAYMENT_METHODS } from '../models/Payment.js';
 import { SALE_TYPES } from '../models/Invoice.js';
 
 const objectIdRegex = /^[0-9a-fA-F]{24}$/;
 const objectIdSchema = z
-  .string({ required_error: 'Valid ID is required' })
+  .string('Valid ID is required')
   .regex(objectIdRegex, 'Invalid MongoDB ObjectId format');
 
 const invoiceItemInputSchema = z.object({
   productId: objectIdSchema,
   batchId: z.string().regex(objectIdRegex, 'Invalid Batch ObjectId format').optional().nullable(),
   quantityBase: z
-    .number({ required_error: 'Quantity in base unit is required' })
+    .number('Quantity in base unit is required')
     .positive('Quantity must be greater than zero'),
   unitSellingPricePaise: z
     .number()
@@ -29,11 +29,11 @@ const invoiceItemInputSchema = z.object({
 const paymentInputSchema = z
   .object({
     amountPaise: z
-      .number({ required_error: 'Payment amount in paise is required' })
+      .number('Payment amount in paise is required')
       .int('Payment amount must be an integer in paise')
       .positive('Payment amount must be greater than zero'),
     paymentMethod: z.enum(PAYMENT_METHODS, {
-      errorMap: () => ({ message: `Payment method must be one of: ${PAYMENT_METHODS.join(', ')}` }),
+      error: `Payment method must be one of: ${PAYMENT_METHODS.join(', ')}`,
     }),
     referenceId: z.string().trim().max(100).optional().default(''),
     notes: z.string().trim().max(255).optional().default(''),
@@ -91,11 +91,11 @@ export const checkoutInvoiceSchema = z
 export const addPaymentSchema = z
   .object({
     amountPaise: z
-      .number({ required_error: 'Payment amount in paise is required' })
+      .number('Payment amount in paise is required')
       .int('Payment amount must be an integer in paise')
       .positive('Payment amount must be greater than zero'),
     paymentMethod: z.enum(PAYMENT_METHODS, {
-      errorMap: () => ({ message: `Payment method must be one of: ${PAYMENT_METHODS.join(', ')}` }),
+      error: `Payment method must be one of: ${PAYMENT_METHODS.join(', ')}`,
     }),
     referenceId: z.string().trim().max(100).optional().default(''),
     notes: z.string().trim().max(255).optional().default(''),
@@ -116,7 +116,7 @@ export const addPaymentSchema = z
 
 export const cancelInvoiceSchema = z.object({
   reason: z
-    .string({ required_error: 'Cancellation reason is mandatory' })
+    .string('Cancellation reason is mandatory')
     .trim()
     .min(5, 'Cancellation reason must be at least 5 characters')
     .max(255, 'Cancellation reason cannot exceed 255 characters'),

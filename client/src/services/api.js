@@ -3,7 +3,8 @@
  * Interacts with Shivshree Agro Mart OS Backend API
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+// Resolve API base URL: Use VITE_API_BASE_URL if configured, or default to relative path in production, localhost in development
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? '/api/v1' : 'http://localhost:5000/api/v1');
 
 // In-memory access token storage (Never stored in localStorage per strict security guidelines)
 let inMemoryAccessToken = null;

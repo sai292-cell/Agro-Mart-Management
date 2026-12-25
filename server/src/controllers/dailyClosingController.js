@@ -1,13 +1,26 @@
-import mongoose from 'mongoose';
 import { CashDrawerSession } from '../models/CashDrawerSession.js';
 import { calculateCashMovements } from '../utils/cashbookUtils.js';
+import { safeQueryString } from '../utils/securityUtils.js';
 
-export async function getDailyClosingSummary(req, res) {
+export async function getDailyClosingSummary(req, res, next) {
   try {
     const shopId = req.user.shopId;
-    const targetDateStr = req.query.date || new Date().toISOString().slice(0, 10);
+    const rawDate = safeQueryString(req.query.date);
+    const targetDateStr = rawDate || new Date().toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDateStr)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_DATE', message: 'Date must be in YYYY-MM-DD format.' },
+      });
+    }
     const startOfDay = new Date(`${targetDateStr}T00:00:00.000Z`);
     const endOfDay = new Date(`${targetDateStr}T23:59:59.999Z`);
+    if (Number.isNaN(startOfDay.getTime())) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_DATE', message: 'Invalid calendar date provided.' },
+      });
+    }
 
     // Find any drawer sessions for this date
     const session = await CashDrawerSession.findOne({
@@ -70,11 +83,11 @@ export async function getDailyClosingSummary(req, res) {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function getDailyClosingHistory(req, res) {
+export async function getDailyClosingHistory(req, res, next) {
   try {
     const shopId = req.user.shopId;
     const limit = Math.min(60, Math.max(1, parseInt(req.query.limit, 10) || 30));
@@ -91,6 +104,6 @@ export async function getDailyClosingHistory(req, res) {
 
     res.json({ success: true, data: sessions });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }

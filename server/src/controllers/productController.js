@@ -12,6 +12,7 @@ import {
   getBatchesStockMap,
   evaluateBatch,
 } from '../utils/stockUtils.js';
+import { escapeRegex, isValidObjectId, safeQueryString } from '../utils/securityUtils.js';
 
 /**
  * Strips sensitive financial fields (like supplier purchase costs) for Cashiers & Customers
@@ -88,17 +89,25 @@ export async function listProducts(req, res, next) {
       query.active = active === 'true';
     }
 
-    if (categoryId) {
-      query.categoryId = categoryId;
+    const categoryIdStr = safeQueryString(categoryId);
+    if (categoryIdStr) {
+      if (!isValidObjectId(categoryIdStr)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_ID', message: 'Invalid categoryId filter format' },
+        });
+      }
+      query.categoryId = categoryIdStr;
     }
 
-    if (productType) {
-      query.productType = productType;
+    const productTypeStr = safeQueryString(productType);
+    if (productTypeStr) {
+      query.productType = productTypeStr;
     }
 
-    if (search && search.trim()) {
-      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const searchRegex = new RegExp(escaped, 'i');
+    const searchStr = safeQueryString(search);
+    if (searchStr) {
+      const searchRegex = new RegExp(escapeRegex(searchStr), 'i');
       query.$or = [
         { nameEn: searchRegex },
         { nameMr: searchRegex },
@@ -156,6 +165,12 @@ export async function listProducts(req, res, next) {
 export async function getProductDetails(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid product ID format' },
+      });
+    }
     const shopId = req.user.shopId;
     const userRole = req.user.role;
 
@@ -212,7 +227,7 @@ export async function createProduct(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -296,6 +311,12 @@ export async function createProduct(req, res, next) {
 export async function updateProduct(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid product ID format' },
+      });
+    }
     const shopId = req.user.shopId;
 
     const parseResult = updateProductSchema.safeParse(req.body);
@@ -304,7 +325,7 @@ export async function updateProduct(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -407,6 +428,12 @@ export async function updateProduct(req, res, next) {
 export async function toggleProductStatus(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid product ID format' },
+      });
+    }
     const { active } = req.body;
     const shopId = req.user.shopId;
 

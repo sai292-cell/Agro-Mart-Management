@@ -12,10 +12,12 @@ import {
   requireRole,
   requireSameShop,
 } from '../middleware/authMiddleware.js';
+import { requireDbReady } from '../middleware/dbReady.js';
 
 const router = Router();
 
 // Staff role boundary: Only OWNER and MANAGER can manage inward purchases and costs
+router.use(requireDbReady);
 router.use(requireAuth);
 router.use(requireRole('OWNER', 'MANAGER'));
 router.use(requireSameShop);

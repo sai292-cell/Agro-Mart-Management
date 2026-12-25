@@ -8,17 +8,26 @@ import { StockMovement } from '../models/StockMovement.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { CustomerLedgerEntry } from '../models/CustomerLedgerEntry.js';
 import { PaymentAllocation } from '../models/PaymentAllocation.js';
+import { User } from '../models/User.js';
 import { withTransaction } from '../utils/transactionUtils.js';
 import {
   calculateLineItemFinancials,
   allocateBatchStock,
 } from '../utils/billingUtils.js';
-import { recordCustomerLedgerEntry } from '../utils/ledgerUtils.js';
+import { recordCustomerLedgerEntry, getCustomerLedgerBalance } from '../utils/ledgerUtils.js';
 import {
   checkoutInvoiceSchema,
   addPaymentSchema,
   cancelInvoiceSchema,
 } from '../validators/billingValidators.js';
+import { createCustomerSchema } from '../validators/customerValidators.js';
+import {
+  escapeHtml,
+  escapeRegex,
+  isValidObjectId,
+  safeQueryString,
+  safeQueryDate,
+} from '../utils/securityUtils.js';
 
 /**
  * POST /api/v1/invoices
@@ -33,7 +42,7 @@ export async function checkoutInvoice(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -200,6 +209,22 @@ export async function checkoutInvoice(req, res, next) {
       }
 
       // Check authorization on invoice-level discount
+      let verifiedDiscountAuthorizerId = null;
+      if (discountAuthorizedBy) {
+        const authorizer = await User.findOne(
+          { _id: discountAuthorizedBy, shopId, role: { $in: ['OWNER', 'MANAGER'] }, active: true },
+          '_id',
+          queryOptions
+        );
+        if (!authorizer) {
+          const err = new Error('Discount authorization must reference an active Owner or Manager in this shop.');
+          err.statusCode = 403;
+          err.code = 'INVALID_DISCOUNT_AUTHORIZER';
+          throw err;
+        }
+        verifiedDiscountAuthorizerId = authorizer._id;
+      }
+
       if (discountPaise > 0) {
         // If discount exceeds 5% of subtotal or ₹50 (5000 paise), require manager/owner authorization
         const maxUnapprovedCashierDiscountPaise = Math.min(
@@ -209,7 +234,7 @@ export async function checkoutInvoice(req, res, next) {
         if (
           actorRole === 'CASHIER' &&
           discountPaise > maxUnapprovedCashierDiscountPaise &&
-          !discountAuthorizedBy
+          !verifiedDiscountAuthorizerId
         ) {
           const err = new Error(
             `Invoice discount of ₹${(discountPaise / 100).toFixed(2)} exceeds cashier limit and requires manager authorization.`
@@ -264,11 +289,13 @@ export async function checkoutInvoice(req, res, next) {
         throw err;
       }
 
-      // Check customer credit limit if configured
+      // Check cumulative customer credit limit if configured
       if (customerDoc && customerDoc.creditLimitPaise > 0 && balanceDuePaise > 0) {
-        if (balanceDuePaise > customerDoc.creditLimitPaise && actorRole === 'CASHIER') {
+        const existingOutstandingPaise = await getCustomerLedgerBalance(shopId, customerDoc._id, queryOptions);
+        const projectedBalancePaise = existingOutstandingPaise + balanceDuePaise;
+        if (projectedBalancePaise > customerDoc.creditLimitPaise && actorRole === 'CASHIER') {
           const err = new Error(
-            `Credit balance (₹${(balanceDuePaise / 100).toFixed(2)}) exceeds customer credit limit (₹${(customerDoc.creditLimitPaise / 100).toFixed(2)}). Owner or Manager authorization required.`
+            `Projected credit balance (₹${(projectedBalancePaise / 100).toFixed(2)}) exceeds customer credit limit (₹${(customerDoc.creditLimitPaise / 100).toFixed(2)}). Owner or Manager authorization required.`
           );
           err.statusCode = 403;
           err.code = 'CREDIT_LIMIT_EXCEEDED';
@@ -308,7 +335,7 @@ export async function checkoutInvoice(req, res, next) {
             items: finalItems,
             itemsSubtotalPaise: calculatedItemsSubtotalPaise,
             discountPaise,
-            discountAuthorizedBy: discountAuthorizedBy || null,
+            discountAuthorizedBy: verifiedDiscountAuthorizerId,
             taxableTotalPaise: calculatedTaxableTotalPaise,
             cgstTotalPaise: calculatedCgstTotalPaise,
             sgstTotalPaise: calculatedSgstTotalPaise,
@@ -482,6 +509,12 @@ export async function checkoutInvoice(req, res, next) {
 export async function getInvoiceDetails(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid invoice ID format.' },
+      });
+    }
     const shopId = req.user.shopId;
     const userRole = req.user.role;
 
@@ -570,22 +603,35 @@ export async function listInvoices(req, res, next) {
         });
       }
       query.customerId = req.user.customerId;
-    } else if (customerId) {
-      query.customerId = customerId;
+    } else {
+      const custIdStr = safeQueryString(customerId);
+      if (custIdStr) {
+        if (!isValidObjectId(custIdStr)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'INVALID_ID', message: 'Invalid customerId filter format.' },
+          });
+        }
+        query.customerId = custIdStr;
+      }
     }
 
-    if (status) query.status = status;
-    if (paymentStatus) query.paymentStatus = paymentStatus;
+    const statusStr = safeQueryString(status);
+    const paymentStatusStr = safeQueryString(paymentStatus);
+    if (statusStr) query.status = statusStr;
+    if (paymentStatusStr) query.paymentStatus = paymentStatusStr;
 
-    if (startDate || endDate) {
+    const parsedStart = safeQueryDate(startDate);
+    const parsedEnd = safeQueryDate(endDate);
+    if (parsedStart || parsedEnd) {
       query.createdAt = {};
-      if (startDate) query.createdAt.$gte = new Date(startDate);
-      if (endDate) query.createdAt.$lte = new Date(endDate);
+      if (parsedStart) query.createdAt.$gte = parsedStart;
+      if (parsedEnd) query.createdAt.$lte = parsedEnd;
     }
 
-    if (search && search.trim()) {
-      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const searchRegex = new RegExp(escaped, 'i');
+    const searchStr = safeQueryString(search);
+    if (searchStr) {
+      const searchRegex = new RegExp(escapeRegex(searchStr), 'i');
       query.$or = [
         { invoiceNumber: searchRegex },
         { customerName: searchRegex },
@@ -628,6 +674,12 @@ export async function listInvoices(req, res, next) {
 export async function recordPaymentAgainstInvoice(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid invoice ID format.' },
+      });
+    }
     const shopId = req.user.shopId;
 
     const parseResult = addPaymentSchema.safeParse(req.body);
@@ -636,7 +688,7 @@ export async function recordPaymentAgainstInvoice(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -829,6 +881,12 @@ export async function recordPaymentAgainstInvoice(req, res, next) {
 export async function cancelInvoice(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid invoice ID format.' },
+      });
+    }
     const shopId = req.user.shopId;
 
     const parseResult = cancelInvoiceSchema.safeParse(req.body);
@@ -837,7 +895,7 @@ export async function cancelInvoice(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
         },
       });
     }
@@ -982,8 +1040,9 @@ export async function listCustomers(req, res, next) {
     const { search = '', limit = 50 } = req.query;
 
     const query = { shopId, active: true };
-    if (search && search.trim()) {
-      const term = search.trim();
+    const searchStr = safeQueryString(search);
+    if (searchStr) {
+      const term = escapeRegex(searchStr);
       query.$or = [
         { name: { $regex: term, $options: 'i' } },
         { phone: { $regex: term, $options: 'i' } },
@@ -1012,17 +1071,18 @@ export async function listCustomers(req, res, next) {
 export async function quickCreateCustomer(req, res, next) {
   try {
     const shopId = req.user.shopId;
-    const { name, phone, village, taluka, creditLimitPaise = 0 } = req.body;
-
-    if (!name || !name.trim()) {
+    const parseResult = createCustomerSchema.safeParse(req.body);
+    if (!parseResult.success) {
       return res.status(400).json({
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: 'Customer name is required',
+          message: parseResult.error.issues[0].message,
         },
       });
     }
+
+    const { name, phone, village, taluka, district, creditLimitPaise = 0 } = parseResult.data;
 
     let validatedCreditLimitPaise = 0;
     if (creditLimitPaise && Number(creditLimitPaise) > 0) {
@@ -1044,6 +1104,7 @@ export async function quickCreateCustomer(req, res, next) {
       phone: phone ? phone.trim() : '',
       village: village ? village.trim() : '',
       taluka: taluka ? taluka.trim() : '',
+      district: district ? district.trim() : '',
       creditLimitPaise: validatedCreditLimitPaise,
       active: true,
     });
@@ -1093,6 +1154,14 @@ export async function printInvoiceHtml(req, res, next) {
       .lean();
 
     const shop = invoice.shopId || { name: 'Shivshree Agro Mart' };
+    const displayStatus = invoice.status === 'CANCELLED' ? 'CANCELLED' : (invoice.paymentStatus || invoice.status || 'FINALIZED');
+    const displayDate = invoice.invoiceDate || invoice.createdAt;
+    const displayPaid = invoice.paidAmountPaise ?? invoice.paidPaise ?? 0;
+    const displayBalance = invoice.balanceDuePaise ?? invoice.balancePaise ?? 0;
+    const displayCustomerName = invoice.customerName || invoice.customerSnapshot?.name || 'Walk-in Customer';
+    const displayCustomerPhone = invoice.customerPhone || invoice.customerSnapshot?.phone || '';
+    const displayCustomerVillage = invoice.customerVillage || invoice.customerSnapshot?.village || '';
+    const displayTaxable = invoice.taxableTotalPaise ?? invoice.taxableSubtotalPaise ?? 0;
 
     const formatCurrency = (paise) => '₹' + (Number(paise || 0) / 100).toFixed(2);
     const formatDate = (date) => new Date(date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
@@ -1101,7 +1170,7 @@ export async function printInvoiceHtml(req, res, next) {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Tax Invoice - ${invoice.invoiceNumber}</title>
+  <title>Tax Invoice - ${escapeHtml(invoice.invoiceNumber)}</title>
   <style>
     @page { size: A4; margin: 15mm; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; color: #111; margin: 0; padding: 20px; }
@@ -1113,7 +1182,7 @@ export async function printInvoiceHtml(req, res, next) {
     .inv-details h2 { margin: 0; color: #333; font-size: 18px; }
     .badge { display: inline-block; padding: 3px 8px; border-radius: 4px; font-weight: bold; font-size: 11px; text-transform: uppercase; }
     .badge-paid { background: #dcfce7; color: #166534; }
-    .badge-partial { background: #fef9c3; color: #854d0e; }
+    .badge-partial, .badge-partially_paid { background: #fef9c3; color: #854d0e; }
     .badge-unpaid { background: #fee2e2; color: #991b1b; }
     .badge-cancelled { background: #f3f4f6; color: #6b7280; text-decoration: line-through; }
     .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 16px; font-size: 12px; }
@@ -1145,33 +1214,33 @@ export async function printInvoiceHtml(req, res, next) {
   <div class="invoice-card">
     <div class="header">
       <div class="brand">
-        <h1>${shop.name || 'Shivshree Agro Mart'}</h1>
-        <p>${shop.address?.street || 'Shop No. 4, Market Yard'}, ${shop.address?.village || 'Rahuri'}, ${shop.address?.taluka || 'Rahuri'}, ${shop.address?.district || 'Ahilyanagar'}</p>
-        <p>GSTIN: ${shop.gstin || '27AAACS1234F1Z5'} | Ph: ${shop.phone || '9876543210'}</p>
+        <h1>${escapeHtml(shop.name || 'Shivshree Agro Mart')}</h1>
+        <p>${escapeHtml(shop.address?.street || 'Shop No. 4, Market Yard')}, ${escapeHtml(shop.address?.village || 'Rahuri')}, ${escapeHtml(shop.address?.taluka || 'Rahuri')}, ${escapeHtml(shop.address?.district || 'Ahilyanagar')}</p>
+        <p>GSTIN: ${escapeHtml(shop.gstin || '27AAACS1234F1Z5')} | Ph: ${escapeHtml(shop.phone || '9876543210')}</p>
         <p style="font-size: 11px; color: #166534;">Authorised Fertilizer, Seeds & Pesticides Dealer (Maharashtra)</p>
       </div>
       <div class="inv-details">
         <h2>TAX INVOICE</h2>
-        <p><strong>Invoice No:</strong> ${invoice.invoiceNumber}</p>
-        <p><strong>Date:</strong> ${formatDate(invoice.invoiceDate)}</p>
-        <p><span class="badge badge-${(invoice.status || '').toLowerCase()}">${invoice.status}</span></p>
+        <p><strong>Invoice No:</strong> ${escapeHtml(invoice.invoiceNumber)}</p>
+        <p><strong>Date:</strong> ${escapeHtml(formatDate(displayDate))}</p>
+        <p><span class="badge badge-${escapeHtml(displayStatus.toLowerCase())}">${escapeHtml(displayStatus)}</span></p>
       </div>
     </div>
 
     <div class="parties">
       <div class="party-box">
         <h3>Billed To (Customer):</h3>
-        <p><strong>Name:</strong> ${invoice.customerSnapshot?.name || 'Walk-in Customer'}</p>
-        ${invoice.customerSnapshot?.phone ? `<p><strong>Phone:</strong> ${invoice.customerSnapshot.phone}</p>` : ''}
-        ${invoice.customerSnapshot?.village ? `<p><strong>Village:</strong> ${invoice.customerSnapshot.village}</p>` : ''}
-        <p><strong>Sale Type:</strong> ${invoice.saleType}</p>
+        <p><strong>Name:</strong> ${escapeHtml(displayCustomerName)}</p>
+        ${displayCustomerPhone ? `<p><strong>Phone:</strong> ${escapeHtml(displayCustomerPhone)}</p>` : ''}
+        ${displayCustomerVillage ? `<p><strong>Village:</strong> ${escapeHtml(displayCustomerVillage)}</p>` : ''}
+        <p><strong>Sale Type:</strong> ${escapeHtml(invoice.saleType)}</p>
       </div>
       <div class="party-box">
         <h3>Billed By / Counter:</h3>
-        <p><strong>Cashier / Staff:</strong> ${invoice.createdBy?.name || 'Authorized Staff'}</p>
-        <p><strong>Payment Status:</strong> ${invoice.status === 'PAID' ? 'Fully Paid' : invoice.status === 'PARTIAL' ? 'Partially Paid' : 'Outstanding'}</p>
-        <p><strong>Amount Paid:</strong> ${formatCurrency(invoice.paidPaise)}</p>
-        <p><strong>Balance Due:</strong> ${formatCurrency(invoice.balancePaise)}</p>
+        <p><strong>Cashier / Staff:</strong> ${escapeHtml(invoice.createdBy?.name || 'Authorized Staff')}</p>
+        <p><strong>Payment Status:</strong> ${displayStatus === 'PAID' ? 'Fully Paid' : (displayStatus === 'PARTIALLY_PAID' || displayStatus === 'PARTIAL') ? 'Partially Paid' : displayStatus === 'CANCELLED' ? 'Cancelled' : 'Outstanding'}</p>
+        <p><strong>Amount Paid:</strong> ${formatCurrency(displayPaid)}</p>
+        <p><strong>Balance Due:</strong> ${formatCurrency(displayBalance)}</p>
       </div>
     </div>
 
@@ -1193,13 +1262,13 @@ export async function printInvoiceHtml(req, res, next) {
         ${invoice.items.map((item, idx) => `
           <tr>
             <td>${idx + 1}</td>
-            <td><strong>${item.nameSnapshot}</strong><br><small style="color: #666;">SKU: ${item.skuSnapshot}</small></td>
-            <td>${item.batchNumberSnapshot || 'N/A'}<br><small style="color: #666;">${item.expiryDateSnapshot ? new Date(item.expiryDateSnapshot).toLocaleDateString() : ''}</small></td>
-            <td>${item.hsnCodeSnapshot || '-'}</td>
-            <td class="text-right">${item.quantity} ${item.unitSnapshot}</td>
+            <td><strong>${escapeHtml(item.nameEn || item.nameSnapshot || item.nameMr)}</strong><br><small style="color: #666;">SKU: ${escapeHtml(item.sku || item.skuSnapshot)}</small></td>
+            <td>${escapeHtml(item.batchNumber || item.batchNumberSnapshot || 'N/A')}<br><small style="color: #666;">${(item.expiryDate || item.expiryDateSnapshot) ? escapeHtml(new Date(item.expiryDate || item.expiryDateSnapshot).toLocaleDateString()) : ''}</small></td>
+            <td>${escapeHtml(item.hsnCode || item.hsnCodeSnapshot || '-')}</td>
+            <td class="text-right">${escapeHtml(item.quantityBase ?? item.quantity)} ${escapeHtml(item.baseUnit || item.unitSnapshot)}</td>
             <td class="text-right">${formatCurrency(item.unitSellingPricePaise)}</td>
             <td class="text-right">${formatCurrency(item.taxableAmountPaise)}</td>
-            <td class="text-right">${item.gstRate}%</td>
+            <td class="text-right">${escapeHtml(item.gstRatePercent ?? item.gstRate ?? 0)}%</td>
             <td class="text-right">${formatCurrency(item.lineTotalPaise)}</td>
           </tr>
         `).join('')}
@@ -1212,14 +1281,14 @@ export async function printInvoiceHtml(req, res, next) {
         <p>1. Goods once sold will not be returned or exchanged without valid original bill / विकलेला माल परत घेतला जाणार नाही.</p>
         <p>2. Subject to local taluka jurisdiction only.</p>
         <p>3. Note: Tax calculations verified by software. Certified tax invoice compliance.</p>
-        ${invoice.notes ? `<p><strong>Notes:</strong> ${invoice.notes}</p>` : ''}
-        ${invoice.status === 'CANCELLED' ? `<p style="color: red;"><strong>Cancellation Reason:</strong> ${invoice.cancellationReason || 'N/A'}</p>` : ''}
+        ${invoice.notes ? `<p><strong>Notes:</strong> ${escapeHtml(invoice.notes)}</p>` : ''}
+        ${invoice.status === 'CANCELLED' ? `<p style="color: red;"><strong>Cancellation Reason:</strong> ${escapeHtml(invoice.cancellationReason || 'N/A')}</p>` : ''}
       </div>
 
       <div class="totals">
         <div class="totals-row">
           <span>Subtotal (Taxable):</span>
-          <span>${formatCurrency(invoice.taxableSubtotalPaise)}</span>
+          <span>${formatCurrency(displayTaxable)}</span>
         </div>
         <div class="totals-row">
           <span>CGST Total:</span>
@@ -1247,11 +1316,11 @@ export async function printInvoiceHtml(req, res, next) {
         </div>
         <div class="totals-row" style="margin-top: 6px; font-weight: bold; color: #166534;">
           <span>Paid:</span>
-          <span>${formatCurrency(invoice.paidPaise)}</span>
+          <span>${formatCurrency(displayPaid)}</span>
         </div>
-        <div class="totals-row" style="font-weight: bold; color: ${invoice.balancePaise > 0 ? '#b91c1c' : '#15803d'};">
+        <div class="totals-row" style="font-weight: bold; color: ${displayBalance > 0 ? '#b91c1c' : '#15803d'};">
           <span>Balance Outstanding:</span>
-          <span>${formatCurrency(invoice.balancePaise)}</span>
+          <span>${formatCurrency(displayBalance)}</span>
         </div>
       </div>
     </div>
@@ -1272,10 +1341,10 @@ export async function printInvoiceHtml(req, res, next) {
           <tbody>
             ${payments.map(p => `
               <tr>
-                <td>${formatDate(p.paymentDate)}</td>
-                <td><strong>${p.paymentMode}</strong></td>
-                <td>${p.transactionReference || '-'}</td>
-                <td>${p.receivedBy?.name || 'Staff'}</td>
+                <td>${escapeHtml(formatDate(p.paymentDate || p.createdAt))}</td>
+                <td><strong>${escapeHtml(p.paymentMethod || p.paymentMode)}</strong></td>
+                <td>${escapeHtml(p.referenceId || p.transactionReference || '-')}</td>
+                <td>${escapeHtml(p.receivedBy?.name || 'Staff')}</td>
                 <td class="text-right">${formatCurrency(p.amountPaise)}</td>
               </tr>
             `).join('')}
@@ -1285,7 +1354,7 @@ export async function printInvoiceHtml(req, res, next) {
     ` : ''}
 
     <div class="footer">
-      <p>Thank you for shopping with ${shop.name || 'Shivshree Agro Mart'}! | शेतकरी समृद्धी हेच आमचे ध्येय!</p>
+      <p>Thank you for shopping with ${escapeHtml(shop.name || 'Shivshree Agro Mart')}! | शेतकरी समृद्धी हेच आमचे ध्येय!</p>
     </div>
   </div>
 </body>

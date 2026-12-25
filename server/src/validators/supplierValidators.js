@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '../config/zod.js';
 import { SUPPLIER_TYPES } from '../models/Supplier.js';
 
 export const createSupplierSchema = z.object({

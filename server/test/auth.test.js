@@ -151,7 +151,7 @@ describe('Security & Authentication Suite', () => {
         role: 'OWNER',
       });
       assert.equal(invalidOwnerAttempt.success, false);
-      assert.ok(invalidOwnerAttempt.error.errors[0].message.includes('MANAGER or CASHIER'));
+      assert.ok(invalidOwnerAttempt.error.issues[0].message.includes('MANAGER or CASHIER'));
     });
 
     it('should reject weak passwords in staff creation', () => {
@@ -252,7 +252,7 @@ describe('Security & Authentication Suite', () => {
         confirmPassword: 'DifferentPassword2026!',
       });
       assert.equal(res.success, false);
-      assert.ok(res.error.errors.some((e) => e.path.includes('confirmPassword')));
+      assert.ok(res.error.issues.some((e) => e.path.includes('confirmPassword')));
     });
 
     it('should reject missing mandatory address fields (village, taluka, district)', () => {

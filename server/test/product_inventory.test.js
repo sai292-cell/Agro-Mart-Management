@@ -80,7 +80,7 @@ describe('Product Catalog & Batch/Expiry Inventory Management Suite', () => {
 
       const result = createProductSchema.safeParse(invalidProduct);
       assert.equal(result.success, false);
-      assert.ok(result.error.errors.some((e) => e.path.includes('defaultSellingPricePaise')));
+      assert.ok(result.error.issues.some((e) => e.path.includes('defaultSellingPricePaise')));
     });
 
     it('should reject invalid agricultural product type and base unit', () => {

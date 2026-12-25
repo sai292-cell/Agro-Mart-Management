@@ -13,7 +13,7 @@ import {
   getMyPassbook,
 } from '../controllers/customerController.js';
 import { quickCreateCustomer } from '../controllers/billingController.js';
-import { requireAuth, requireRole } from '../middleware/authMiddleware.js';
+import { requireAuth, requireRole, requireCustomerSelf } from '../middleware/authMiddleware.js';
 import { requireDbReady } from '../middleware/dbReady.js';
 
 const router = Router();
@@ -31,11 +31,11 @@ router.get('/reconciliation/report', requireRole('OWNER', 'MANAGER'), getCustome
 // 3. Ledger Reversal (OWNER, MANAGER)
 router.post('/ledger/:entryId/reversal', requireRole('OWNER', 'MANAGER'), reverseLedgerEntry);
 
-// 4. Staff Customer Operations (OWNER, MANAGER, CASHIER)
+// 4. Staff Customer Operations (OWNER, MANAGER, CASHIER) & Customer Self Access
 router.get('/', requireRole('OWNER', 'MANAGER', 'CASHIER'), listCustomers);
 router.post('/', requireRole('OWNER', 'MANAGER', 'CASHIER'), quickCreateCustomer);
-router.get('/:id', getCustomerDetails);
-router.get('/:id/statement', getCustomerStatement);
+router.get('/:id', requireCustomerSelf, getCustomerDetails);
+router.get('/:id/statement', requireCustomerSelf, getCustomerStatement);
 
 // 5. Payment Collections (OWNER, MANAGER, CASHIER)
 router.post('/:id/payments', requireRole('OWNER', 'MANAGER', 'CASHIER'), recordCustomerAccountPayment);

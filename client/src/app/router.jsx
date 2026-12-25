@@ -1,23 +1,40 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { createBrowserRouter } from 'react-router-dom';
 import RootLayout from '../layouts/RootLayout';
-import HomePage from '../pages/HomePage';
-import OwnerLoginPage from '../pages/OwnerLoginPage';
-import CustomerLoginPage from '../pages/CustomerLoginPage';
-import CustomerRegisterPage from '../pages/CustomerRegisterPage';
-import AdminDashboardPage from '../pages/admin/AdminDashboardPage';
-import InventoryDashboardPage from '../pages/admin/InventoryDashboardPage';
-import PosBillingPage from '../pages/admin/PosBillingPage';
-import CreditLedgerPage from '../pages/admin/CreditLedgerPage';
-import SupplierManagementPage from '../pages/admin/SupplierManagementPage';
-import PurchaseInwardPage from '../pages/admin/PurchaseInwardPage';
-import ExpenseManagementPage from '../pages/admin/ExpenseManagementPage';
-import CashbookPage from '../pages/admin/CashbookPage';
-import DailyClosingPage from '../pages/admin/DailyClosingPage';
-import ReportsPage from '../pages/admin/ReportsPage';
-import CustomerDashboardPage from '../pages/customer/CustomerDashboardPage';
-import NotFoundPage from '../pages/NotFoundPage';
 import ProtectedRoute from '../components/auth/ProtectedRoute';
+
+// Lazy-loaded page components for fast initial load and optimized code splitting
+const HomePage = lazy(() => import('../pages/HomePage'));
+const OwnerLoginPage = lazy(() => import('../pages/OwnerLoginPage'));
+const CustomerLoginPage = lazy(() => import('../pages/CustomerLoginPage'));
+const CustomerRegisterPage = lazy(() => import('../pages/CustomerRegisterPage'));
+const AdminDashboardPage = lazy(() => import('../pages/admin/AdminDashboardPage'));
+const InventoryDashboardPage = lazy(() => import('../pages/admin/InventoryDashboardPage'));
+const PosBillingPage = lazy(() => import('../pages/admin/PosBillingPage'));
+const CreditLedgerPage = lazy(() => import('../pages/admin/CreditLedgerPage'));
+const SupplierManagementPage = lazy(() => import('../pages/admin/SupplierManagementPage'));
+const PurchaseInwardPage = lazy(() => import('../pages/admin/PurchaseInwardPage'));
+const ExpenseManagementPage = lazy(() => import('../pages/admin/ExpenseManagementPage'));
+const CashbookPage = lazy(() => import('../pages/admin/CashbookPage'));
+const DailyClosingPage = lazy(() => import('../pages/admin/DailyClosingPage'));
+const ReportsPage = lazy(() => import('../pages/admin/ReportsPage'));
+const CustomerDashboardPage = lazy(() => import('../pages/customer/CustomerDashboardPage'));
+const NotFoundPage = lazy(() => import('../pages/NotFoundPage'));
+
+function PageLoader() {
+  return (
+    <div className="min-h-[50vh] flex flex-col items-center justify-center p-8">
+      <div className="w-8 h-8 border-2 border-emerald-700 border-t-transparent rounded-full animate-spin mb-3"></div>
+      <p className="text-xs font-semibold text-slate-500 tracking-wider">लोड होत आहे... / Loading...</p>
+    </div>
+  );
+}
+
+const lazyWrap = (Component) => (
+  <Suspense fallback={<PageLoader />}>
+    <Component />
+  </Suspense>
+);
 
 export const router = createBrowserRouter([
   {
@@ -26,25 +43,25 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
-        element: <HomePage />,
+        element: lazyWrap(HomePage),
       },
       {
         path: 'owner/login',
-        element: <OwnerLoginPage />,
+        element: lazyWrap(OwnerLoginPage),
       },
       {
         path: 'customer/login',
-        element: <CustomerLoginPage />,
+        element: lazyWrap(CustomerLoginPage),
       },
       {
         path: 'customer/register',
-        element: <CustomerRegisterPage />,
+        element: lazyWrap(CustomerRegisterPage),
       },
       {
         path: 'admin/dashboard',
         element: (
           <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'CASHIER']} redirectTo="/owner/login">
-            <AdminDashboardPage />
+            {lazyWrap(AdminDashboardPage)}
           </ProtectedRoute>
         ),
       },
@@ -52,7 +69,7 @@ export const router = createBrowserRouter([
         path: 'admin/inventory',
         element: (
           <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'CASHIER']} redirectTo="/owner/login">
-            <InventoryDashboardPage />
+            {lazyWrap(InventoryDashboardPage)}
           </ProtectedRoute>
         ),
       },
@@ -60,7 +77,7 @@ export const router = createBrowserRouter([
         path: 'admin/pos',
         element: (
           <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'CASHIER']} redirectTo="/owner/login">
-            <PosBillingPage />
+            {lazyWrap(PosBillingPage)}
           </ProtectedRoute>
         ),
       },
@@ -68,7 +85,7 @@ export const router = createBrowserRouter([
         path: 'admin/credit',
         element: (
           <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'CASHIER']} redirectTo="/owner/login">
-            <CreditLedgerPage />
+            {lazyWrap(CreditLedgerPage)}
           </ProtectedRoute>
         ),
       },
@@ -76,7 +93,7 @@ export const router = createBrowserRouter([
         path: 'admin/suppliers',
         element: (
           <ProtectedRoute allowedRoles={['OWNER', 'MANAGER']} redirectTo="/owner/login">
-            <SupplierManagementPage />
+            {lazyWrap(SupplierManagementPage)}
           </ProtectedRoute>
         ),
       },
@@ -84,7 +101,7 @@ export const router = createBrowserRouter([
         path: 'admin/purchases',
         element: (
           <ProtectedRoute allowedRoles={['OWNER', 'MANAGER']} redirectTo="/owner/login">
-            <PurchaseInwardPage />
+            {lazyWrap(PurchaseInwardPage)}
           </ProtectedRoute>
         ),
       },
@@ -92,7 +109,7 @@ export const router = createBrowserRouter([
         path: 'admin/expenses',
         element: (
           <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'CASHIER']} redirectTo="/owner/login">
-            <ExpenseManagementPage />
+            {lazyWrap(ExpenseManagementPage)}
           </ProtectedRoute>
         ),
       },
@@ -100,7 +117,7 @@ export const router = createBrowserRouter([
         path: 'admin/cashbook',
         element: (
           <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'CASHIER']} redirectTo="/owner/login">
-            <CashbookPage />
+            {lazyWrap(CashbookPage)}
           </ProtectedRoute>
         ),
       },
@@ -108,7 +125,7 @@ export const router = createBrowserRouter([
         path: 'admin/daily-closing',
         element: (
           <ProtectedRoute allowedRoles={['OWNER', 'MANAGER']} redirectTo="/owner/login">
-            <DailyClosingPage />
+            {lazyWrap(DailyClosingPage)}
           </ProtectedRoute>
         ),
       },
@@ -116,7 +133,7 @@ export const router = createBrowserRouter([
         path: 'admin/reports',
         element: (
           <ProtectedRoute allowedRoles={['OWNER', 'MANAGER']} redirectTo="/owner/login">
-            <ReportsPage />
+            {lazyWrap(ReportsPage)}
           </ProtectedRoute>
         ),
       },
@@ -124,13 +141,13 @@ export const router = createBrowserRouter([
         path: 'customer/dashboard',
         element: (
           <ProtectedRoute allowedRoles={['CUSTOMER']} redirectTo="/customer/login">
-            <CustomerDashboardPage />
+            {lazyWrap(CustomerDashboardPage)}
           </ProtectedRoute>
         ),
       },
       {
         path: '*',
-        element: <NotFoundPage />,
+        element: lazyWrap(NotFoundPage),
       },
     ],
   },

@@ -78,10 +78,10 @@ export default function InvoiceReceiptModal({ invoice, onClose }) {
                 TAX INVOICE / कर पावती
               </span>
               <p className="text-lg font-black text-slate-900 font-mono">{invoice.invoiceNumber}</p>
-              <p className="text-xs text-slate-500 mt-0.5">{formatDate(invoice.invoiceDate)}</p>
+              <p className="text-xs text-slate-500 mt-0.5">{formatDate(invoice.invoiceDate || invoice.createdAt)}</p>
               <div className="mt-2">
-                <Badge variant={getStatusBadgeVariant(invoice.status)}>
-                  {invoice.status}
+                <Badge variant={getStatusBadgeVariant(invoice.status === 'CANCELLED' ? 'CANCELLED' : (invoice.paymentStatus === 'PARTIALLY_PAID' ? 'PARTIAL' : (invoice.paymentStatus || invoice.status)))}>
+                  {invoice.status === 'CANCELLED' ? 'CANCELLED' : (invoice.paymentStatus || invoice.status)}
                 </Badge>
               </div>
             </div>
@@ -94,14 +94,14 @@ export default function InvoiceReceiptModal({ invoice, onClose }) {
                 Billed To (Customer / शेतकरी):
               </p>
               <p className="font-bold text-sm text-slate-900">
-                {invoice.customerSnapshot?.name || 'Walk-in Customer (रोख/UPI ग्राहक)'}
+                {invoice.customerName || invoice.customerSnapshot?.name || 'Walk-in Customer (रोख/UPI ग्राहक)'}
               </p>
-              {invoice.customerSnapshot?.phone && (
-                <p className="text-slate-600 mt-0.5">फोन: {invoice.customerSnapshot.phone}</p>
+              {(invoice.customerPhone || invoice.customerSnapshot?.phone) && (
+                <p className="text-slate-600 mt-0.5">फोन: {invoice.customerPhone || invoice.customerSnapshot.phone}</p>
               )}
-              {invoice.customerSnapshot?.village && (
+              {(invoice.customerVillage || invoice.customerSnapshot?.village) && (
                 <p className="text-slate-600 mt-0.5">
-                  गाव: {invoice.customerSnapshot.village} {invoice.customerSnapshot.taluka ? `(${invoice.customerSnapshot.taluka})` : ''}
+                  गाव: {invoice.customerVillage || invoice.customerSnapshot.village} {invoice.customerSnapshot?.taluka ? `(${invoice.customerSnapshot.taluka})` : ''}
                 </p>
               )}
               <p className="text-slate-500 mt-1">विक्री प्रकार: <span className="font-semibold">{invoice.saleType}</span></p>
@@ -112,9 +112,9 @@ export default function InvoiceReceiptModal({ invoice, onClose }) {
               </p>
               <p className="text-slate-700">कॅशियर / नोंदणी: <span className="font-semibold text-slate-900">{invoice.createdBy?.name || 'Authorized Staff'}</span></p>
               <p className="text-slate-700 mt-1">देय रक्कम: <span className="font-bold font-mono text-slate-900">{formatCurrency(invoice.grandTotalPaise)}</span></p>
-              <p className="text-emerald-700 mt-0.5">जमा रक्कम: <span className="font-bold font-mono">{formatCurrency(invoice.paidPaise)}</span></p>
-              <p className={`mt-0.5 font-bold ${invoice.balancePaise > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                बाकी शिल्लक: {formatCurrency(invoice.balancePaise)}
+              <p className="text-emerald-700 mt-0.5">जमा रक्कम: <span className="font-bold font-mono">{formatCurrency(invoice.paidAmountPaise ?? invoice.paidPaise)}</span></p>
+              <p className={`mt-0.5 font-bold ${(invoice.balanceDuePaise ?? invoice.balancePaise ?? 0) > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                बाकी शिल्लक: {formatCurrency(invoice.balanceDuePaise ?? invoice.balancePaise)}
               </p>
             </div>
           </div>
@@ -140,20 +140,20 @@ export default function InvoiceReceiptModal({ invoice, onClose }) {
                   <tr key={idx} className="hover:bg-slate-50/50">
                     <td className="py-2 px-3 text-slate-500">{idx + 1}</td>
                     <td className="py-2 px-3">
-                      <p className="font-bold text-slate-900">{item.nameSnapshot}</p>
-                      <p className="text-[10px] text-slate-500 font-mono">SKU: {item.skuSnapshot}</p>
+                      <p className="font-bold text-slate-900">{item.nameEn || item.nameSnapshot || item.nameMr}</p>
+                      <p className="text-[10px] text-slate-500 font-mono">SKU: {item.sku || item.skuSnapshot}</p>
                     </td>
                     <td className="py-2 px-3">
-                      <p className="font-mono text-slate-800">{item.batchNumberSnapshot || 'N/A'}</p>
-                      {item.expiryDateSnapshot && (
+                      <p className="font-mono text-slate-800">{item.batchNumber || item.batchNumberSnapshot || 'N/A'}</p>
+                      {(item.expiryDate || item.expiryDateSnapshot) && (
                         <p className="text-[10px] text-slate-500">
-                          Exp: {new Date(item.expiryDateSnapshot).toLocaleDateString()}
+                          Exp: {new Date(item.expiryDate || item.expiryDateSnapshot).toLocaleDateString()}
                         </p>
                       )}
                     </td>
-                    <td className="py-2 px-3 font-mono text-slate-600">{item.hsnCodeSnapshot || '-'}</td>
+                    <td className="py-2 px-3 font-mono text-slate-600">{item.hsnCode || item.hsnCodeSnapshot || '-'}</td>
                     <td className="py-2 px-3 text-right font-semibold">
-                      {item.quantity} {item.unitSnapshot}
+                      {item.quantityBase ?? item.quantity} {item.baseUnit || item.unitSnapshot}
                     </td>
                     <td className="py-2 px-3 text-right font-mono text-slate-700">
                       {formatCurrency(item.unitSellingPricePaise)}
@@ -162,7 +162,7 @@ export default function InvoiceReceiptModal({ invoice, onClose }) {
                       {formatCurrency(item.taxableAmountPaise)}
                     </td>
                     <td className="py-2 px-3 text-right font-semibold text-slate-700">
-                      {item.gstRate}%
+                      {item.gstRatePercent ?? item.gstRate ?? 0}%
                     </td>
                     <td className="py-2 px-3 text-right font-bold font-mono text-slate-900">
                       {formatCurrency(item.lineTotalPaise)}
@@ -197,7 +197,7 @@ export default function InvoiceReceiptModal({ invoice, onClose }) {
             <div className="w-full sm:w-72 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
               <div className="flex justify-between py-1 text-slate-600">
                 <span>करपात्र उपएकूण (Taxable):</span>
-                <span className="font-mono font-medium">{formatCurrency(invoice.taxableSubtotalPaise)}</span>
+                <span className="font-mono font-medium">{formatCurrency(invoice.taxableTotalPaise ?? invoice.taxableSubtotalPaise)}</span>
               </div>
               <div className="flex justify-between py-1 text-slate-600">
                 <span>CGST (2.5% / 9% / 14%):</span>
@@ -227,11 +227,11 @@ export default function InvoiceReceiptModal({ invoice, onClose }) {
               </div>
               <div className="flex justify-between py-1 text-emerald-800 font-bold border-t border-slate-200 mt-1">
                 <span>एकूण जमा (Paid):</span>
-                <span className="font-mono">{formatCurrency(invoice.paidPaise)}</span>
+                <span className="font-mono">{formatCurrency(invoice.paidAmountPaise ?? invoice.paidPaise)}</span>
               </div>
-              <div className={`flex justify-between py-1 font-bold ${invoice.balancePaise > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+              <div className={`flex justify-between py-1 font-bold ${(invoice.balanceDuePaise ?? invoice.balancePaise ?? 0) > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
                 <span>बाकी (Balance Due):</span>
-                <span className="font-mono">{formatCurrency(invoice.balancePaise)}</span>
+                <span className="font-mono">{formatCurrency(invoice.balanceDuePaise ?? invoice.balancePaise)}</span>
               </div>
             </div>
           </div>
@@ -247,12 +247,12 @@ export default function InvoiceReceiptModal({ invoice, onClose }) {
                 {invoice.payments.map((p, pIdx) => (
                   <div key={pIdx} className="flex justify-between items-center bg-slate-50 p-2 rounded border border-slate-200">
                     <div>
-                      <span className="font-bold text-slate-900">{p.paymentMode}</span>
-                      {p.transactionReference && (
-                        <span className="text-[11px] text-slate-500 font-mono ml-2">Ref: {p.transactionReference}</span>
+                      <span className="font-bold text-slate-900">{p.paymentMethod || p.paymentMode}</span>
+                      {(p.referenceId || p.transactionReference) && (
+                        <span className="text-[11px] text-slate-500 font-mono ml-2">Ref: {p.referenceId || p.transactionReference}</span>
                       )}
                       <span className="text-[10px] text-slate-400 ml-2">
-                        {p.paymentDate ? new Date(p.paymentDate).toLocaleString() : ''}
+                        {(p.createdAt || p.paymentDate) ? new Date(p.createdAt || p.paymentDate).toLocaleString() : ''}
                       </span>
                     </div>
                     <span className="font-mono font-bold text-emerald-800">{formatCurrency(p.amountPaise)}</span>

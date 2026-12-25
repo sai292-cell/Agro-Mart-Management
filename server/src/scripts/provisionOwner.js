@@ -14,14 +14,18 @@ import { User } from '../models/User.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { hashPassword } from '../utils/tokenUtils.js';
 
-// Parse command line arguments (--key=value)
+// Parse command line arguments (--key=value), preserving '=' inside values like passwords
 function parseArgs() {
   const args = {};
   for (const arg of process.argv.slice(2)) {
     if (arg.startsWith('--')) {
-      const [key, value] = arg.slice(2).split('=');
-      if (key && value !== undefined) {
-        args[key] = value;
+      const eqIdx = arg.indexOf('=');
+      if (eqIdx > 2) {
+        const key = arg.slice(2, eqIdx);
+        const value = arg.slice(eqIdx + 1);
+        if (key) {
+          args[key] = value;
+        }
       }
     }
   }

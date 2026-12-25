@@ -109,7 +109,7 @@ export async function calculateCashMovements(shopId, startDate, endDate) {
   // 4. Invoices finalized in date range (for credit sales tracking)
   const invoiceDateMatch = {
     shopId: shopObjectId,
-    invoiceDate: { $gte: start, $lte: end },
+    createdAt: { $gte: start, $lte: end },
     status: 'FINALIZED',
   };
 
@@ -120,8 +120,9 @@ export async function calculateCashMovements(shopId, startDate, endDate) {
   for (const inv of finalizedInvoices) {
     grossInvoiceSalesPaise += inv.grandTotalPaise || 0;
     // Credit portion is the balance remaining payable
-    if (inv.balancePaise > 0) {
-      creditSalesPaise += inv.balancePaise;
+    const duePaise = inv.balanceDuePaise ?? inv.balancePaise ?? 0;
+    if (duePaise > 0) {
+      creditSalesPaise += duePaise;
     }
   }
 

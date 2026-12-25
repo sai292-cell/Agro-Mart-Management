@@ -1,12 +1,12 @@
-import mongoose from 'mongoose';
 import { CashDrawerSession } from '../models/CashDrawerSession.js';
 import { Counter } from '../models/Counter.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { withTransaction } from '../utils/transactionUtils.js';
 import { calculateCashMovements, getActiveCashDrawerSession } from '../utils/cashbookUtils.js';
+import { safeQueryString, safeQueryDate } from '../utils/securityUtils.js';
 import { openDrawerSessionSchema, closeDrawerSessionSchema } from '../validators/cashbookValidators.js';
 
-export async function getActiveSession(req, res) {
+export async function getActiveSession(req, res, next) {
   try {
     const shopId = req.user.shopId;
     const activeSession = await getActiveCashDrawerSession(shopId);
@@ -17,13 +17,14 @@ export async function getActiveSession(req, res) {
       hasActiveSession: !!activeSession,
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function openSession(req, res) {
+export async function openSession(req, res, next) {
   try {
     const shopId = req.user.shopId;
+    const actorUserId = req.userId || req.user?.id;
     const validated = openDrawerSessionSchema.parse(req.body);
 
     // Guard: Only one open session per shop allowed
@@ -37,6 +38,7 @@ export async function openSession(req, res) {
     }
 
     const session = await withTransaction(async (dbSession) => {
+      const queryOptions = dbSession ? { session: dbSession } : {};
       const seq = await Counter.getNextSequence(shopId, 'CASH_DRAWER_SESSION', dbSession);
       const dateStr = new Date().toISOString().slice(0, 7).replace('-', '');
       const sessionNumber = `CDS-${dateStr}-${String(seq).padStart(5, '0')}`;
@@ -45,29 +47,30 @@ export async function openSession(req, res) {
         shopId,
         sessionNumber,
         status: 'OPEN',
-        openedBy: req.user._id,
+        openedBy: actorUserId,
         openedAt: new Date(),
         openingCashPaise: validated.openingCashPaise,
         openingNotes: validated.openingNotes || '',
       });
 
-      await newSession.save({ session: dbSession });
+      await newSession.save(queryOptions);
 
       await AuditLog.create(
         [
           {
             shopId,
-            userId: req.user._id,
+            actorUserId,
             action: 'CASH_DRAWER_OPEN',
-            entityType: 'CashDrawerSession',
-            entityId: newSession._id,
-            details: {
+            entityType: 'CASH_DRAWER_SESSION',
+            entityId: newSession._id.toString(),
+            reason: `Opened cash drawer session ${sessionNumber}`,
+            metadata: {
               sessionNumber,
               openingCashPaise: validated.openingCashPaise,
             },
           },
         ],
-        { session: dbSession }
+        queryOptions
       );
 
       return newSession;
@@ -80,15 +83,16 @@ export async function openSession(req, res) {
     });
   } catch (error) {
     if (error.name === 'ZodError') {
-      return res.status(400).json({ success: false, errors: error.errors });
+      return res.status(400).json({ success: false, errors: error.issues });
     }
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function closeSession(req, res) {
+export async function closeSession(req, res, next) {
   try {
     const shopId = req.user.shopId;
+    const actorUserId = req.userId || req.user?.id;
     const validated = closeDrawerSessionSchema.parse(req.body);
 
     const activeSession = await CashDrawerSession.findOne({ shopId, status: 'OPEN' });
@@ -115,8 +119,9 @@ export async function closeSession(req, res) {
     }
 
     const closedSession = await withTransaction(async (dbSession) => {
+      const queryOptions = dbSession ? { session: dbSession } : {};
       activeSession.status = 'CLOSED';
-      activeSession.closedBy = req.user._id;
+      activeSession.closedBy = actorUserId;
       activeSession.closedAt = now;
       activeSession.closingCashCountedPaise = validated.closingCashCountedPaise;
       activeSession.expectedCashPaise = expectedCashPaise;
@@ -139,17 +144,18 @@ export async function closeSession(req, res) {
         creditSalesPaise: movements.credit.newCreditSalesPaise,
       };
 
-      await activeSession.save({ session: dbSession });
+      await activeSession.save(queryOptions);
 
       await AuditLog.create(
         [
           {
             shopId,
-            userId: req.user._id,
+            actorUserId,
             action: 'CASH_DRAWER_CLOSE',
-            entityType: 'CashDrawerSession',
-            entityId: activeSession._id,
-            details: {
+            entityType: 'CASH_DRAWER_SESSION',
+            entityId: activeSession._id.toString(),
+            reason: `Closed cash drawer session ${activeSession.sessionNumber}`,
+            metadata: {
               sessionNumber: activeSession.sessionNumber,
               expectedCashPaise,
               closingCashCountedPaise: validated.closingCashCountedPaise,
@@ -158,7 +164,7 @@ export async function closeSession(req, res) {
             },
           },
         ],
-        { session: dbSession }
+        queryOptions
       );
 
       return activeSession;
@@ -171,13 +177,13 @@ export async function closeSession(req, res) {
     });
   } catch (error) {
     if (error.name === 'ZodError') {
-      return res.status(400).json({ success: false, errors: error.errors });
+      return res.status(400).json({ success: false, errors: error.issues });
     }
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function listSessions(req, res) {
+export async function listSessions(req, res, next) {
   try {
     const shopId = req.user.shopId;
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
@@ -185,8 +191,9 @@ export async function listSessions(req, res) {
     const skip = (page - 1) * limit;
 
     const query = { shopId };
-    if (req.query.status) {
-      query.status = req.query.status;
+    const statusFilter = safeQueryString(req.query.status);
+    if (statusFilter) {
+      query.status = statusFilter;
     }
 
     const [sessions, total] = await Promise.all([
@@ -211,19 +218,15 @@ export async function listSessions(req, res) {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function getCashMovements(req, res) {
+export async function getCashMovements(req, res, next) {
   try {
     const shopId = req.user.shopId;
-    const startDate = req.query.startDate
-      ? new Date(req.query.startDate)
-      : new Date(new Date().setHours(0, 0, 0, 0));
-    const endDate = req.query.endDate
-      ? new Date(req.query.endDate)
-      : new Date(new Date().setHours(23, 59, 59, 999));
+    const startDate = safeQueryDate(req.query.startDate) || new Date(new Date().setHours(0, 0, 0, 0));
+    const endDate = safeQueryDate(req.query.endDate) || new Date(new Date().setHours(23, 59, 59, 999));
 
     const movements = await calculateCashMovements(shopId, startDate, endDate);
 
@@ -232,6 +235,6 @@ export async function getCashMovements(req, res) {
       data: movements,
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }

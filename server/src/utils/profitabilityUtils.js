@@ -7,7 +7,7 @@ import { Customer } from '../models/Customer.js';
 import { Supplier } from '../models/Supplier.js';
 import { CustomerLedgerEntry } from '../models/CustomerLedgerEntry.js';
 import { SupplierLedgerEntry } from '../models/SupplierLedgerEntry.js';
-import { getProductStock } from './stockUtils.js';
+import { getBatchesStockMap } from './stockUtils.js';
 
 /**
  * Generates an auditable sales report for a specific shop and date window.
@@ -26,7 +26,7 @@ export async function generateSalesReport(shopId, startDate, endDate) {
   // Non-cancelled finalized invoices
   const invoices = await Invoice.find({
     shopId: shopObjectId,
-    invoiceDate: { $gte: start, $lte: end },
+    createdAt: { $gte: start, $lte: end },
     status: 'FINALIZED',
   })
     .populate('customerId', 'name phone village')
@@ -35,7 +35,7 @@ export async function generateSalesReport(shopId, startDate, endDate) {
   // Cancelled invoices for disclosure
   const cancelledCount = await Invoice.countDocuments({
     shopId: shopObjectId,
-    invoiceDate: { $gte: start, $lte: end },
+    createdAt: { $gte: start, $lte: end },
     status: 'CANCELLED',
   });
 
@@ -58,14 +58,17 @@ export async function generateSalesReport(shopId, startDate, endDate) {
   for (const inv of invoices) {
     grossSalesPaise += inv.grandTotalPaise || 0;
     totalDiscountsPaise += inv.discountPaise || 0;
-    totalTaxableAmountPaise += inv.taxableAmountPaise || 0;
-    totalCgstPaise += inv.cgstPaise || 0;
-    totalSgstPaise += inv.sgstPaise || 0;
-    totalPaidPaise += inv.paidPaise || 0;
-    totalCreditBalancePaise += inv.balancePaise || 0;
+    totalTaxableAmountPaise += inv.taxableTotalPaise ?? inv.taxableAmountPaise ?? 0;
+    totalCgstPaise += inv.cgstTotalPaise ?? inv.cgstPaise ?? 0;
+    totalSgstPaise += inv.sgstTotalPaise ?? inv.sgstPaise ?? 0;
+    totalPaidPaise += inv.paidAmountPaise ?? inv.paidPaise ?? 0;
+    totalCreditBalancePaise += inv.balanceDuePaise ?? inv.balancePaise ?? 0;
 
-    // Payment mode breakdown
-    const mode = inv.paymentMode || 'CASH';
+    // Payment mode breakdown (Invoice schema stores paymentMethodsUsed array)
+    const methods = Array.isArray(inv.paymentMethodsUsed) && inv.paymentMethodsUsed.length > 0
+      ? inv.paymentMethodsUsed
+      : [inv.paymentMode || 'CASH'];
+    const mode = methods.length > 1 ? 'SPLIT' : (methods[0] || 'CASH');
     if (!paymentModeMap[mode]) {
       paymentModeMap[mode] = { count: 0, amountPaise: 0 };
     }
@@ -139,7 +142,7 @@ export async function generateProfitabilityReport(shopId, startDate, endDate) {
   // 1. Fetch non-cancelled finalized invoices
   const invoices = await Invoice.find({
     shopId: shopObjectId,
-    invoiceDate: { $gte: start, $lte: end },
+    createdAt: { $gte: start, $lte: end },
     status: 'FINALIZED',
   }).lean();
 
@@ -297,8 +300,8 @@ export async function getReceivablesAndPayablesSummary(shopId) {
   const supplierPayablesPaise = Math.max(0, totalSupplierCredits - totalSupplierDebits);
   const supplierAdvancesPaise = Math.max(0, totalSupplierDebits - totalSupplierCredits);
 
-  const customerCount = await Customer.countDocuments({ shopId: shopObjectId, isActive: true });
-  const supplierCount = await Supplier.countDocuments({ shopId: shopObjectId, isActive: true });
+  const customerCount = await Customer.countDocuments({ shopId: shopObjectId, active: true });
+  const supplierCount = await Supplier.countDocuments({ shopId: shopObjectId, active: true });
 
   return {
     receivables: {
@@ -323,13 +326,16 @@ export async function getReceivablesAndPayablesSummary(shopId) {
 export async function getInventoryValuation(shopId) {
   const shopObjectId = new mongoose.Types.ObjectId(shopId);
 
-  // Fetch all active batches
-  const batches = await Batch.find({
-    shopId: shopObjectId,
-    status: { $in: ['ACTIVE', 'QUARANTINED'] },
-  })
-    .populate('productId', 'nameEn nameMr sku baseUnit categoryId')
-    .lean();
+  // Fetch all active batches and batch stock map in a single bulk aggregation
+  const [batches, batchStockMap] = await Promise.all([
+    Batch.find({
+      shopId: shopObjectId,
+      status: { $in: ['ACTIVE', 'QUARANTINED'] },
+    })
+      .populate('productId', 'nameEn nameMr sku baseUnit categoryId')
+      .lean(),
+    getBatchesStockMap(shopObjectId),
+  ]);
 
   let totalValuationPaise = 0;
   let totalBatchesCount = 0;
@@ -338,9 +344,8 @@ export async function getInventoryValuation(shopId) {
   for (const b of batches) {
     if (!b.productId) continue;
 
-    // Get current verified physical stock for this product and batch
-    const stockInfo = await getProductStock(shopObjectId, b.productId._id, b._id);
-    const availableQty = stockInfo.availableStock || 0;
+    // Get current verified physical stock for this batch from ledger aggregation
+    const availableQty = batchStockMap.get(String(b._id)) || 0;
 
     if (availableQty > 0) {
       const batchValuePaise = Math.round(availableQty * (b.purchaseCostPaisePerBaseUnit || 0));

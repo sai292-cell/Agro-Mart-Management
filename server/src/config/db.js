@@ -14,7 +14,8 @@ try {
 }
 
 // Direct replica set seed fallback if SRV resolution encounters local DNS failures on Windows
-const DIRECT_REPLICA_URI = 'mongodb://***REMOVED***@ac-ghnt80k-shard-00-00.kxglgqb.mongodb.net:27017,ac-ghnt80k-shard-00-01.kxglgqb.mongodb.net:27017,ac-ghnt80k-shard-00-02.kxglgqb.mongodb.net:27017/shivshree_agro_mart?ssl=true&replicaSet=atlas-ufcnc1-shard-0&authSource=admin&retryWrites=true&w=majority';
+// Configured optionally via MONGODB_DIRECT_URI environment variable (NEVER hardcode credentials)
+const DIRECT_REPLICA_URI = env.MONGODB_DIRECT_URI || null;
 
 /**
  * Maps Mongoose readyState number to human-readable status string
@@ -78,8 +79,17 @@ export async function connectToDatabase() {
 
   const sanitizedUri = sanitizeMongoUri(env.MONGODB_URI);
 
+  // Respect explicit database name in URI path; default to 'shivshree_agro_mart' only if omitted
+  let hasExplicitDbName = false;
+  try {
+    const match = String(env.MONGODB_URI).match(/mongodb(?:\+srv)?:\/\/[^/]+\/([^?]+)/i);
+    hasExplicitDbName = Boolean(match && match[1] && match[1].trim().length > 0);
+  } catch (_) {
+    hasExplicitDbName = false;
+  }
+
   const mongooseOptions = {
-    dbName: 'shivshree_agro_mart',   // Connect to the intended Shivshree Agro Mart database
+    ...(hasExplicitDbName ? {} : { dbName: 'shivshree_agro_mart' }),
     serverSelectionTimeoutMS: 15000, // Timeout after 15s to accommodate cloud Atlas latency
     socketTimeoutMS: 45000,
     maxPoolSize: 10,                 // Ideal pool size for MongoDB Atlas M0 Free Tier
@@ -94,9 +104,9 @@ export async function connectToDatabase() {
     try {
       await mongoose.connect(env.MONGODB_URI, mongooseOptions);
     } catch (primaryErr) {
-      // If SRV lookup fails on Windows (querySrv ECONNREFUSED/ETIMEOUT), fallback to direct replica set nodes
-      if (primaryErr.message && (primaryErr.message.includes('querySrv') || primaryErr.message.includes('ENOTFOUND'))) {
-        console.warn('⚠️ Windows SRV lookup failed. Retrying via direct replica seed list...');
+      // If SRV lookup fails on Windows and a direct replica URI is provided, retry with direct replica set nodes
+      if (DIRECT_REPLICA_URI && primaryErr.message && (primaryErr.message.includes('querySrv') || primaryErr.message.includes('ENOTFOUND'))) {
+        console.warn('⚠️ SRV lookup failed. Retrying via configured MONGODB_DIRECT_URI...');
         await mongoose.connect(DIRECT_REPLICA_URI, mongooseOptions);
       } else {
         throw primaryErr;
@@ -144,7 +154,7 @@ mongoose.connection.on('error', (err) => {
   const safeMessage = err.message ? err.message.replace(/(mongodb(?:\+srv)?:\/\/[^:]+:)([^@]+)(@.+)/gi, '$1*****$3') : 'DB runtime error';
   if (safeMessage.includes('SSL alert number 80') || safeMessage.includes('tlsv1 alert internal error')) {
     console.error(`🔒 [MongoDB Atlas Firewall]: Connection aborted by Atlas (SSL Alert 80).`);
-    console.error(`👉 Action required: Whitelist your IP in MongoDB Atlas (Security -> Network Access -> Add 0.0.0.0/0).`);
+    console.error(`👉 Action required: Add your current server/client IP address to the MongoDB Atlas IP Access List (Security -> Network Access).`);
     return;
   }
   console.error(`⚠️ MongoDB runtime error: ${safeMessage}`);

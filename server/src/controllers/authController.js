@@ -1,12 +1,11 @@
 import crypto from 'node:crypto';
+import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { Customer } from '../models/Customer.js';
 import { Shop } from '../models/Shop.js';
 import { Counter } from '../models/Counter.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { RefreshToken } from '../models/RefreshToken.js';
-import { OtpVerification } from '../models/OtpVerification.js';
-import { sendOtpSms } from '../services/smsService.js';
 import {
   hashPassword,
   comparePassword,
@@ -22,8 +21,6 @@ import {
   customerRegisterSchema,
   customerPasswordLoginSchema,
   ownerResetCustomerPasswordSchema,
-  customerLoginRequestSchema,
-  customerVerifyOtpSchema,
 } from '../validators/authValidators.js';
 import { env } from '../config/env.js';
 
@@ -39,7 +36,7 @@ export async function login(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -52,6 +49,12 @@ export async function login(req, res, next) {
       : { phone: identifier.trim() };
 
     if (shopId) {
+      if (!mongoose.Types.ObjectId.isValid(shopId)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_SHOP_ID', message: 'Invalid shop ID format.' },
+        });
+      }
       query.shopId = shopId;
     }
 
@@ -164,11 +167,13 @@ export async function refresh(req, res, next) {
       });
     }
 
-    // Verify active session in database
+    // Verify active non-expired session in database bound to this user
     const incomingTokenHash = hashToken(rawRefreshToken);
     const storedToken = await RefreshToken.findOne({
       tokenHash: incomingTokenHash,
+      userId: decoded.sub,
       revokedAt: null,
+      expiresAt: { $gt: new Date() },
     });
 
     if (!storedToken) {
@@ -229,7 +234,10 @@ export async function refresh(req, res, next) {
       success: true,
       data: {
         accessToken: newAccessToken,
-        user: formatSafeUser(user),
+        user: {
+          ...formatSafeUser(user),
+          ...(userPayload.customerId && { customerId: userPayload.customerId.toString() }),
+        },
       },
     });
   } catch (err) {
@@ -298,7 +306,7 @@ export async function registerCustomer(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -323,15 +331,32 @@ export async function registerCustomer(req, res, next) {
     const cleanPhone = rawDigits.length >= 10 ? rawDigits.slice(-10) : rawDigits;
     const cleanEmail = email ? email.toLowerCase().trim() : null;
 
-    // Resolve shop
-    let shop = shopId ? await Shop.findById(shopId) : await Shop.findOne();
-    if (!shop) {
-      shop = await Shop.create({
-        name: 'Shivshree Agro Mart',
-        displayName: 'Shivshree Agro Mart',
-        state: 'Maharashtra',
-        country: 'India',
-      });
+    // Resolve shop (reject invalid or nonexistent explicit shopId; never auto-create arbitrary shops)
+    let shop = null;
+    if (shopId) {
+      if (!mongoose.Types.ObjectId.isValid(shopId)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_SHOP_ID', message: 'Invalid shop ID format.' },
+        });
+      }
+      shop = await Shop.findById(shopId);
+      if (!shop) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'SHOP_NOT_FOUND', message: 'Specified shop does not exist.' },
+        });
+      }
+    } else {
+      shop = await Shop.findOne();
+      if (!shop) {
+        shop = await Shop.create({
+          name: 'Shivshree Agro Mart',
+          displayName: 'Shivshree Agro Mart',
+          state: 'Maharashtra',
+          country: 'India',
+        });
+      }
     }
 
     // Check for duplicate farmer account by phone within shop
@@ -451,7 +476,7 @@ export async function customerLogin(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -467,6 +492,12 @@ export async function customerLogin(req, res, next) {
 
     const query = { farmerId: cleanFarmerId, role: 'CUSTOMER' };
     if (shopId) {
+      if (!mongoose.Types.ObjectId.isValid(shopId)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_SHOP_ID', message: 'Invalid shop ID format.' },
+        });
+      }
       query.shopId = shopId;
     }
 
@@ -556,7 +587,7 @@ export async function ownerResetCustomerPassword(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -564,6 +595,17 @@ export async function ownerResetCustomerPassword(req, res, next) {
 
     const { customerId } = req.params;
     const { newPassword, reason } = parseResult.data;
+
+    // Reject invalid customer ID format
+    if (!mongoose.Types.ObjectId.isValid(customerId)) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'INVALID_CUSTOMER_ID',
+          message: 'The provided customer ID format is invalid.',
+        },
+      });
+    }
 
     const customer = await Customer.findById(customerId);
     if (!customer) {
@@ -576,11 +618,23 @@ export async function ownerResetCustomerPassword(req, res, next) {
       });
     }
 
+    // Cross-shop authorization check: Reject attempts to reset another shop's customer
+    const userShopId = (req.user?.shopId || req.shopId)?.toString();
+    if (!userShopId || customer.shopId.toString() !== userShopId) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'CROSS_SHOP_ACCESS_DENIED',
+          message: 'Access denied: Customer does not belong to your shop.',
+        },
+      });
+    }
+
     let user = null;
     if (customer.linkedUserId) {
-      user = await User.findById(customer.linkedUserId);
+      user = await User.findOne({ _id: customer.linkedUserId, shopId: customer.shopId });
     } else if (customer.farmerId) {
-      user = await User.findOne({ farmerId: customer.farmerId, role: 'CUSTOMER' });
+      user = await User.findOne({ farmerId: customer.farmerId, shopId: customer.shopId, role: 'CUSTOMER' });
     } else if (customer.phone) {
       user = await User.findOne({ phone: customer.phone, shopId: customer.shopId, role: 'CUSTOMER' });
     }
@@ -595,6 +649,17 @@ export async function ownerResetCustomerPassword(req, res, next) {
       });
     }
 
+    // Verify user account also belongs to the authenticated shop
+    if (user.shopId && user.shopId.toString() !== userShopId) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'CROSS_SHOP_ACCESS_DENIED',
+          message: 'Access denied: Associated user account belongs to a different shop.',
+        },
+      });
+    }
+
     const newHash = await hashPassword(newPassword);
     user.passwordHash = newHash;
     await user.save();
@@ -605,7 +670,7 @@ export async function ownerResetCustomerPassword(req, res, next) {
       { revokedAt: new Date() }
     );
 
-    // Audit log entry for security tracking (Never log passwords)
+    // Audit log entry for security tracking (Never log passwords or credentials)
     await AuditLog.create({
       shopId: customer.shopId,
       actorUserId: req.user?.id || req.userId,

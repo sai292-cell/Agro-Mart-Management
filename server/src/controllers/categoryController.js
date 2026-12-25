@@ -1,5 +1,6 @@
 import { Category } from '../models/Category.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { isValidObjectId } from '../utils/securityUtils.js';
 import {
   createCategorySchema,
   updateCategorySchema,
@@ -61,7 +62,7 @@ export async function createCategory(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -134,13 +135,19 @@ export async function createCategory(req, res, next) {
 export async function updateCategory(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid category ID format' },
+      });
+    }
     const parseResult = updateCategorySchema.safeParse(req.body);
     if (!parseResult.success) {
       return res.status(400).json({
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });

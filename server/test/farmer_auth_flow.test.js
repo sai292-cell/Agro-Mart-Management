@@ -54,7 +54,7 @@ describe('Farmer Portal Registration & ID/Password Authentication Flow Tests', (
         confirmPassword: 'MismatchPassword2026!',
       });
       assert.equal(result.success, false);
-      const err = result.error.errors.find((e) => e.path.includes('confirmPassword'));
+      const err = result.error.issues.find((e) => e.path.includes('confirmPassword'));
       assert.ok(err, 'Expected error on confirmPassword path');
     });
 

@@ -23,6 +23,12 @@ import {
 } from '../utils/supplierLedgerUtils.js';
 import { getProductStock } from '../utils/stockUtils.js';
 import { withTransaction } from '../utils/transactionUtils.js';
+import {
+  escapeRegex,
+  isValidObjectId,
+  safeQueryString,
+  safeQueryDate,
+} from '../utils/securityUtils.js';
 
 /**
  * Lists purchase bills with filters and pagination.
@@ -43,18 +49,21 @@ export async function listPurchases(req, res, next) {
 
     const query = { shopId };
 
-    if (supplierId) {
-      query.supplierId = supplierId;
+    const supplierIdStr = safeQueryString(supplierId);
+    const statusStr = safeQueryString(status);
+    const paymentStatusStr = safeQueryString(paymentStatus);
+    if (supplierIdStr) {
+      if (!isValidObjectId(supplierIdStr)) {
+        return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Invalid supplierId filter format' } });
+      }
+      query.supplierId = supplierIdStr;
     }
-    if (status) {
-      query.status = status;
-    }
-    if (paymentStatus) {
-      query.paymentStatus = paymentStatus;
-    }
+    if (statusStr) query.status = statusStr;
+    if (paymentStatusStr) query.paymentStatus = paymentStatusStr;
 
-    if (search && search.trim()) {
-      const term = search.trim();
+    const searchStr = safeQueryString(search);
+    if (searchStr) {
+      const term = escapeRegex(searchStr);
       query.$or = [
         { purchaseNumber: { $regex: term, $options: 'i' } },
         { supplierInvoiceNumber: { $regex: term, $options: 'i' } },
@@ -63,15 +72,14 @@ export async function listPurchases(req, res, next) {
       ];
     }
 
-    if (startDate || endDate) {
+    const parsedStart = safeQueryDate(startDate);
+    const parsedEnd = safeQueryDate(endDate);
+    if (parsedStart || parsedEnd) {
       query.purchaseDate = {};
-      if (startDate) {
-        query.purchaseDate.$gte = new Date(startDate);
-      }
-      if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        query.purchaseDate.$lte = end;
+      if (parsedStart) query.purchaseDate.$gte = parsedStart;
+      if (parsedEnd) {
+        parsedEnd.setHours(23, 59, 59, 999);
+        query.purchaseDate.$lte = parsedEnd;
       }
     }
 
@@ -148,7 +156,7 @@ export async function createPurchase(req, res, next) {
         err.statusCode = 400;
         throw err;
       }
-      item.nameSnapshot = p.name;
+      item.nameSnapshot = p.nameEn || p.name || p.nameMr;
       item.skuSnapshot = p.sku;
       item.unitSnapshot = p.baseUnit;
     }
@@ -179,7 +187,7 @@ export async function createPurchase(req, res, next) {
             : new Date(),
           purchaseDate: validated.purchaseDate ? new Date(validated.purchaseDate) : new Date(),
           entryDate: new Date(),
-          receivedBy: req.user._id,
+          receivedBy: (req.userId || req.user?.id),
           status: isDirectReceipt ? 'RECEIVED' : 'DRAFT',
           items: computedTotals.items,
           additionalChargesPaise: computedTotals.additionalChargesPaise,
@@ -243,7 +251,7 @@ export async function createPurchase(req, res, next) {
             if (item.sellingPricePaise && item.sellingPricePaise > 0) {
               await Product.updateOne(
                 { _id: item.productId, shopId },
-                { $set: { sellingPricePaise: item.sellingPricePaise } },
+                { $set: { defaultSellingPricePaise: item.sellingPricePaise } },
                 { session }
               );
             }
@@ -260,7 +268,7 @@ export async function createPurchase(req, res, next) {
                   quantityBase: totalQty,
                   referenceType: 'PURCHASE',
                   referenceId: purchase._id.toString(),
-                  createdBy: req.user._id,
+                  createdBy: (req.userId || req.user?.id),
                   reason: `Stock receipt from purchase ${purchase.purchaseNumber} (Inv #${purchase.supplierInvoiceNumber})`,
                 },
               ],
@@ -288,7 +296,7 @@ export async function createPurchase(req, res, next) {
                 supplierInvoiceNumber: purchase.supplierInvoiceNumber,
                 itemCount: purchase.items.length,
               },
-              recordedBy: req.user._id,
+              recordedBy: (req.userId || req.user?.id),
             },
             session
           );
@@ -306,7 +314,7 @@ export async function createPurchase(req, res, next) {
                   amountPaise: computedTotals.paidPaise,
                   paymentMethod: validated.paymentMode === 'SPLIT' ? 'CASH' : validated.paymentMode,
                   referenceId: validated.paymentReferenceId || `PUR-PAY-${purchase.purchaseNumber}`,
-                  receivedBy: req.user._id,
+                  receivedBy: (req.userId || req.user?.id),
                   status: 'VERIFIED',
                   notes: `Immediate payment on purchase ${purchase.purchaseNumber}`,
                 },
@@ -323,7 +331,7 @@ export async function createPurchase(req, res, next) {
                   paymentId: payment._id,
                   purchaseId: purchase._id,
                   allocatedAmountPaise: computedTotals.paidPaise,
-                  allocatedBy: req.user._id,
+                  allocatedBy: (req.userId || req.user?.id),
                 },
               ],
               { session }
@@ -340,7 +348,7 @@ export async function createPurchase(req, res, next) {
                 referenceId: payment._id.toString(),
                 description: `Immediate payment against purchase ${purchase.purchaseNumber}`,
                 notes: validated.notes,
-                recordedBy: req.user._id,
+                recordedBy: (req.userId || req.user?.id),
               },
               session
             );
@@ -352,7 +360,7 @@ export async function createPurchase(req, res, next) {
           [
             {
               shopId,
-              actorUserId: req.user._id,
+              actorUserId: (req.userId || req.user?.id),
               action: isDirectReceipt ? 'PURCHASE_RECEIPT' : 'PURCHASE_DRAFT',
               entityType: 'PURCHASE',
               entityId: purchase._id.toString(),
@@ -393,6 +401,9 @@ export async function getPurchaseDetails(req, res, next) {
   try {
     const shopId = req.shopId;
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Invalid purchase ID format' } });
+    }
 
     const purchase = await Purchase.findOne({ _id: id, shopId })
       .populate('supplierId')
@@ -498,7 +509,7 @@ export async function receivePurchase(req, res, next) {
                 quantityBase: totalQty,
                 referenceType: 'PURCHASE',
                 referenceId: purchase._id.toString(),
-                createdBy: req.user._id,
+                createdBy: (req.userId || req.user?.id),
                 reason: `Stock receipt from purchase ${purchase.purchaseNumber}`,
               },
             ],
@@ -517,7 +528,7 @@ export async function receivePurchase(req, res, next) {
             referenceType: 'PURCHASE',
             referenceId: purchase._id.toString(),
             description: `Purchase Inward Bill ${purchase.purchaseNumber} (Inv #${purchase.supplierInvoiceNumber})`,
-            recordedBy: req.user._id,
+            recordedBy: (req.userId || req.user?.id),
           },
           session
         );
@@ -536,7 +547,7 @@ export async function receivePurchase(req, res, next) {
                 amountPaise: requestedPaid,
                 paymentMethod: mode === 'SPLIT' ? 'CASH' : mode,
                 referenceId: validated.paymentReferenceId || `PUR-PAY-${purchase.purchaseNumber}`,
-                receivedBy: req.user._id,
+                receivedBy: (req.userId || req.user?.id),
                 status: 'VERIFIED',
                 notes: `Payment upon receipt of purchase ${purchase.purchaseNumber}`,
               },
@@ -553,7 +564,7 @@ export async function receivePurchase(req, res, next) {
                 paymentId: payment._id,
                 purchaseId: purchase._id,
                 allocatedAmountPaise: requestedPaid,
-                allocatedBy: req.user._id,
+                allocatedBy: (req.userId || req.user?.id),
               },
             ],
             { session }
@@ -569,7 +580,7 @@ export async function receivePurchase(req, res, next) {
               referenceType: 'PAYMENT',
               referenceId: payment._id.toString(),
               description: `Payment against received purchase ${purchase.purchaseNumber}`,
-              recordedBy: req.user._id,
+              recordedBy: (req.userId || req.user?.id),
             },
             session
           );
@@ -582,14 +593,14 @@ export async function receivePurchase(req, res, next) {
           purchase.balancePaise === 0 ? 'PAID' : (purchase.paidPaise > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
         purchase.status = 'RECEIVED';
         purchase.receivedAt = new Date();
-        purchase.receivedBy = req.user._id;
+        purchase.receivedBy = (req.userId || req.user?.id);
         await purchase.save({ session });
 
         await AuditLog.create(
           [
             {
               shopId,
-              actorUserId: req.user._id,
+              actorUserId: (req.userId || req.user?.id),
               action: 'PURCHASE_RECEIPT',
               entityType: 'PURCHASE',
               entityId: purchase._id.toString(),
@@ -636,9 +647,11 @@ export async function cancelPurchase(req, res, next) {
       throw err;
     }
 
+    const actorUserId = req.userId || req.user?.id;
+    const previousStatus = purchase.status;
     const cancelledPurchase = await withTransaction(
       async (session) => {
-        if (purchase.status === 'RECEIVED') {
+        if (previousStatus === 'RECEIVED') {
           // Reverse stock for all line items
           for (const item of purchase.items) {
             const totalQty = item.quantity + (item.freeQuantity || 0);
@@ -653,7 +666,7 @@ export async function cancelPurchase(req, res, next) {
                   quantityBase: -totalQty, // negative to decrement stock
                   referenceType: 'PURCHASE',
                   referenceId: purchase._id.toString(),
-                  createdBy: req.user._id,
+                  createdBy: actorUserId,
                   reason: `Cancellation reversal for purchase ${purchase.purchaseNumber}: ${validated.reason}`,
                 },
               ],
@@ -673,7 +686,7 @@ export async function cancelPurchase(req, res, next) {
               referenceId: purchase._id.toString(),
               description: `Cancellation Reversal for purchase ${purchase.purchaseNumber}: ${validated.reason}`,
               notes: validated.reason,
-              recordedBy: req.user._id,
+              recordedBy: actorUserId,
             },
             session
           );
@@ -681,7 +694,7 @@ export async function cancelPurchase(req, res, next) {
 
         purchase.status = 'CANCELLED';
         purchase.cancelledAt = new Date();
-        purchase.cancelledBy = req.user._id;
+        purchase.cancelledBy = actorUserId;
         purchase.cancellationReason = validated.reason;
         await purchase.save({ session });
 
@@ -689,14 +702,14 @@ export async function cancelPurchase(req, res, next) {
           [
             {
               shopId,
-              actorUserId: req.user._id,
+              actorUserId,
               action: 'PURCHASE_CANCEL',
               entityType: 'PURCHASE',
               entityId: purchase._id.toString(),
               reason: validated.reason,
               metadata: {
                 purchaseNumber: purchase.purchaseNumber,
-                previousStatus: purchase.status,
+                previousStatus,
               },
             },
           ],
@@ -705,7 +718,7 @@ export async function cancelPurchase(req, res, next) {
 
         return purchase;
       },
-      { requireTransaction: purchase.status === 'RECEIVED' }
+      { requireTransaction: previousStatus === 'RECEIVED' }
     );
 
     res.json({
@@ -770,7 +783,7 @@ export async function recordPurchaseReturn(req, res, next) {
                 quantityBase: -item.quantity,
                 referenceType: 'PURCHASE',
                 referenceId: purchase._id.toString(),
-                createdBy: req.user._id,
+                createdBy: (req.userId || req.user?.id),
                 reason: `Purchase return to supplier: ${validated.reason}`,
               },
             ],
@@ -795,7 +808,7 @@ export async function recordPurchaseReturn(req, res, next) {
               purchaseNumber: purchase.purchaseNumber,
               itemCount: validated.items.length,
             },
-            recordedBy: req.user._id,
+            recordedBy: (req.userId || req.user?.id),
           },
           session
         );
@@ -804,7 +817,7 @@ export async function recordPurchaseReturn(req, res, next) {
           [
             {
               shopId,
-              actorUserId: req.user._id,
+              actorUserId: (req.userId || req.user?.id),
               action: 'PURCHASE_RETURN',
               entityType: 'PURCHASE',
               entityId: purchase._id.toString(),

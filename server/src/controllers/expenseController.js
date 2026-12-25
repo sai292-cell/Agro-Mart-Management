@@ -1,15 +1,15 @@
-import mongoose from 'mongoose';
 import { Expense } from '../models/Expense.js';
 import { Counter } from '../models/Counter.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { withTransaction } from '../utils/transactionUtils.js';
+import { escapeRegex, isValidObjectId, safeQueryString, safeQueryDate } from '../utils/securityUtils.js';
 import {
   createExpenseSchema,
   rejectExpenseSchema,
   reverseExpenseSchema,
 } from '../validators/expenseValidators.js';
 
-export async function listExpenses(req, res) {
+export async function listExpenses(req, res, next) {
   try {
     const shopId = req.user.shopId;
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
@@ -18,26 +18,24 @@ export async function listExpenses(req, res) {
 
     const query = { shopId };
 
-    if (req.query.category) {
-      query.category = req.query.category;
-    }
-    if (req.query.status) {
-      query.status = req.query.status;
-    }
-    if (req.query.paymentMode) {
-      query.paymentMode = req.query.paymentMode;
-    }
-    if (req.query.startDate || req.query.endDate) {
+    const categoryFilter = safeQueryString(req.query.category);
+    const statusFilter = safeQueryString(req.query.status);
+    const paymentModeFilter = safeQueryString(req.query.paymentMode);
+    if (categoryFilter) query.category = categoryFilter;
+    if (statusFilter) query.status = statusFilter;
+    if (paymentModeFilter) query.paymentMode = paymentModeFilter;
+
+    const startDate = safeQueryDate(req.query.startDate);
+    const endDate = safeQueryDate(req.query.endDate);
+    if (startDate || endDate) {
       query.expenseDate = {};
-      if (req.query.startDate) {
-        query.expenseDate.$gte = new Date(req.query.startDate);
-      }
-      if (req.query.endDate) {
-        query.expenseDate.$lte = new Date(req.query.endDate);
-      }
+      if (startDate) query.expenseDate.$gte = startDate;
+      if (endDate) query.expenseDate.$lte = endDate;
     }
-    if (req.query.search) {
-      const searchRegex = new RegExp(req.query.search.trim(), 'i');
+
+    const search = safeQueryString(req.query.search);
+    if (search) {
+      const searchRegex = new RegExp(escapeRegex(search), 'i');
       query.$or = [
         { expenseNumber: searchRegex },
         { description: searchRegex },
@@ -78,13 +76,14 @@ export async function listExpenses(req, res) {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function createExpense(req, res) {
+export async function createExpense(req, res, next) {
   try {
     const shopId = req.user.shopId;
+    const actorUserId = req.userId || req.user?.id;
     const validatedData = createExpenseSchema.parse(req.body);
 
     // Idempotency check
@@ -109,6 +108,7 @@ export async function createExpense(req, res) {
     const status = isAutoApproved ? 'APPROVED' : 'PENDING_APPROVAL';
 
     const result = await withTransaction(async (session) => {
+      const queryOptions = session ? { session } : {};
       const seq = await Counter.getNextSequence(shopId, 'EXPENSE', session);
       const dateStr = new Date().toISOString().slice(0, 7).replace('-', '');
       const expenseNumber = `EXP-${dateStr}-${String(seq).padStart(5, '0')}`;
@@ -118,23 +118,24 @@ export async function createExpense(req, res) {
         shopId,
         expenseNumber,
         status,
-        createdBy: req.user._id,
-        approvedBy: isAutoApproved ? req.user._id : null,
+        createdBy: actorUserId,
+        approvedBy: isAutoApproved ? actorUserId : null,
         approvedAt: isAutoApproved ? new Date() : null,
         expenseDate: validatedData.expenseDate ? new Date(validatedData.expenseDate) : new Date(),
       });
 
-      await expense.save({ session });
+      await expense.save(queryOptions);
 
       await AuditLog.create(
         [
           {
             shopId,
-            userId: req.user._id,
+            actorUserId,
             action: 'EXPENSE_CREATE',
-            entityType: 'Expense',
-            entityId: expense._id,
-            details: {
+            entityType: 'EXPENSE',
+            entityId: expense._id.toString(),
+            reason: `Recorded expense ${expenseNumber} (${expense.category})`,
+            metadata: {
               expenseNumber,
               amountPaise: expense.amountPaise,
               category: expense.category,
@@ -144,7 +145,7 @@ export async function createExpense(req, res) {
             },
           },
         ],
-        { session }
+        queryOptions
       );
 
       return expense;
@@ -160,14 +161,17 @@ export async function createExpense(req, res) {
     });
   } catch (error) {
     if (error.name === 'ZodError') {
-      return res.status(400).json({ success: false, errors: error.errors });
+      return res.status(400).json({ success: false, errors: error.issues });
     }
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function getExpenseById(req, res) {
+export async function getExpenseById(req, res, next) {
   try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Invalid expense ID format.' } });
+    }
     const shopId = req.user.shopId;
     const expense = await Expense.findOne({ _id: req.params.id, shopId })
       .populate('createdBy', 'name email role')
@@ -183,13 +187,17 @@ export async function getExpenseById(req, res) {
 
     res.json({ success: true, data: expense });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function approveExpense(req, res) {
+export async function approveExpense(req, res, next) {
   try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Invalid expense ID format.' } });
+    }
     const shopId = req.user.shopId;
+    const actorUserId = req.userId || req.user?.id;
     const expense = await Expense.findOne({ _id: req.params.id, shopId });
 
     if (!expense) {
@@ -207,32 +215,37 @@ export async function approveExpense(req, res) {
     }
 
     expense.status = 'APPROVED';
-    expense.approvedBy = req.user._id;
+    expense.approvedBy = actorUserId;
     expense.approvedAt = new Date();
     await expense.save();
 
     await AuditLog.create({
       shopId,
-      userId: req.user._id,
+      actorUserId,
       action: 'EXPENSE_APPROVE',
-      entityType: 'Expense',
-      entityId: expense._id,
-      details: {
+      entityType: 'EXPENSE',
+      entityId: expense._id.toString(),
+      reason: `Approved expense ${expense.expenseNumber}`,
+      metadata: {
         expenseNumber: expense.expenseNumber,
         amountPaise: expense.amountPaise,
-        approvedBy: req.user._id,
+        approvedBy: actorUserId?.toString(),
       },
     });
 
     res.json({ success: true, data: expense, message: 'Expense approved successfully' });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function rejectExpense(req, res) {
+export async function rejectExpense(req, res, next) {
   try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Invalid expense ID format.' } });
+    }
     const shopId = req.user.shopId;
+    const actorUserId = req.userId || req.user?.id;
     const validated = rejectExpenseSchema.parse(req.body);
 
     const expense = await Expense.findOne({ _id: req.params.id, shopId });
@@ -248,18 +261,19 @@ export async function rejectExpense(req, res) {
     }
 
     expense.status = 'REJECTED';
-    expense.rejectedBy = req.user._id;
+    expense.rejectedBy = actorUserId;
     expense.rejectedAt = new Date();
     expense.rejectionReason = validated.reason;
     await expense.save();
 
     await AuditLog.create({
       shopId,
-      userId: req.user._id,
+      actorUserId,
       action: 'EXPENSE_REJECT',
-      entityType: 'Expense',
-      entityId: expense._id,
-      details: {
+      entityType: 'EXPENSE',
+      entityId: expense._id.toString(),
+      reason: validated.reason,
+      metadata: {
         expenseNumber: expense.expenseNumber,
         reason: validated.reason,
       },
@@ -268,15 +282,19 @@ export async function rejectExpense(req, res) {
     res.json({ success: true, data: expense, message: 'Expense rejected successfully' });
   } catch (error) {
     if (error.name === 'ZodError') {
-      return res.status(400).json({ success: false, errors: error.errors });
+      return res.status(400).json({ success: false, errors: error.issues });
     }
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function reverseExpense(req, res) {
+export async function reverseExpense(req, res, next) {
   try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Invalid expense ID format.' } });
+    }
     const shopId = req.user.shopId;
+    const actorUserId = req.userId || req.user?.id;
     const validated = reverseExpenseSchema.parse(req.body);
 
     const targetExpense = await Expense.findOne({ _id: req.params.id, shopId });
@@ -299,6 +317,7 @@ export async function reverseExpense(req, res) {
     }
 
     const result = await withTransaction(async (session) => {
+      const queryOptions = session ? { session } : {};
       const seq = await Counter.getNextSequence(shopId, 'EXPENSE', session);
       const dateStr = new Date().toISOString().slice(0, 7).replace('-', '');
       const reversalNumber = `EXP-REV-${dateStr}-${String(seq).padStart(5, '0')}`;
@@ -313,31 +332,32 @@ export async function reverseExpense(req, res) {
         payee: targetExpense.payee,
         description: `REVERSAL of ${targetExpense.expenseNumber}: ${validated.reason}`,
         status: 'REVERSED',
-        createdBy: req.user._id,
-        approvedBy: req.user._id,
+        createdBy: actorUserId,
+        approvedBy: actorUserId,
         approvedAt: new Date(),
         originalExpenseId: targetExpense._id,
         reversalReason: validated.reason,
         expenseDate: new Date(),
       });
 
-      await reversalExpense.save({ session });
+      await reversalExpense.save(queryOptions);
 
       // Update original expense
       targetExpense.isReversed = true;
       targetExpense.reversedByExpenseId = reversalExpense._id;
       targetExpense.reversalReason = validated.reason;
-      await targetExpense.save({ session });
+      await targetExpense.save(queryOptions);
 
       await AuditLog.create(
         [
           {
             shopId,
-            userId: req.user._id,
+            actorUserId,
             action: 'EXPENSE_REVERSE',
-            entityType: 'Expense',
-            entityId: targetExpense._id,
-            details: {
+            entityType: 'EXPENSE',
+            entityId: targetExpense._id.toString(),
+            reason: validated.reason,
+            metadata: {
               originalExpenseNumber: targetExpense.expenseNumber,
               reversalExpenseNumber: reversalNumber,
               amountPaise: targetExpense.amountPaise,
@@ -345,7 +365,7 @@ export async function reverseExpense(req, res) {
             },
           },
         ],
-        { session }
+        queryOptions
       );
 
       return { original: targetExpense, reversal: reversalExpense };
@@ -358,21 +378,23 @@ export async function reverseExpense(req, res) {
     });
   } catch (error) {
     if (error.name === 'ZodError') {
-      return res.status(400).json({ success: false, errors: error.errors });
+      return res.status(400).json({ success: false, errors: error.issues });
     }
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function getExpenseCategoriesSummary(req, res) {
+export async function getExpenseCategoriesSummary(req, res, next) {
   try {
     const shopId = req.user.shopId;
     const match = { shopId, status: 'APPROVED', isReversed: false };
 
-    if (req.query.startDate || req.query.endDate) {
+    const startDate = safeQueryDate(req.query.startDate);
+    const endDate = safeQueryDate(req.query.endDate);
+    if (startDate || endDate) {
       match.expenseDate = {};
-      if (req.query.startDate) match.expenseDate.$gte = new Date(req.query.startDate);
-      if (req.query.endDate) match.expenseDate.$lte = new Date(req.query.endDate);
+      if (startDate) match.expenseDate.$gte = startDate;
+      if (endDate) match.expenseDate.$lte = endDate;
     }
 
     const categories = await Expense.aggregate([
@@ -389,6 +411,6 @@ export async function getExpenseCategoriesSummary(req, res) {
 
     res.json({ success: true, data: categories });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }

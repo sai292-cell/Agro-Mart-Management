@@ -5,50 +5,39 @@ import {
   getInventoryValuation,
 } from '../utils/profitabilityUtils.js';
 import { Expense } from '../models/Expense.js';
+import { safeQueryDate } from '../utils/securityUtils.js';
 
-export async function getSalesReport(req, res) {
+export async function getSalesReport(req, res, next) {
   try {
     const shopId = req.user.shopId;
-    const startDate = req.query.startDate
-      ? new Date(req.query.startDate)
-      : new Date(new Date().setHours(0, 0, 0, 0));
-    const endDate = req.query.endDate
-      ? new Date(req.query.endDate)
-      : new Date(new Date().setHours(23, 59, 59, 999));
+    const startDate = safeQueryDate(req.query.startDate) || new Date(new Date().setHours(0, 0, 0, 0));
+    const endDate = safeQueryDate(req.query.endDate) || new Date(new Date().setHours(23, 59, 59, 999));
 
     const report = await generateSalesReport(shopId, startDate, endDate);
     res.json({ success: true, data: report });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function getProfitabilityReport(req, res) {
+export async function getProfitabilityReport(req, res, next) {
   try {
     const shopId = req.user.shopId;
-    const startDate = req.query.startDate
-      ? new Date(req.query.startDate)
-      : new Date(new Date().setHours(0, 0, 0, 0));
-    const endDate = req.query.endDate
-      ? new Date(req.query.endDate)
-      : new Date(new Date().setHours(23, 59, 59, 999));
+    const startDate = safeQueryDate(req.query.startDate) || new Date(new Date().setHours(0, 0, 0, 0));
+    const endDate = safeQueryDate(req.query.endDate) || new Date(new Date().setHours(23, 59, 59, 999));
 
     const report = await generateProfitabilityReport(shopId, startDate, endDate);
     res.json({ success: true, data: report });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function getExpensesReport(req, res) {
+export async function getExpensesReport(req, res, next) {
   try {
     const shopId = req.user.shopId;
-    const startDate = req.query.startDate
-      ? new Date(req.query.startDate)
-      : new Date(new Date().setHours(0, 0, 0, 0));
-    const endDate = req.query.endDate
-      ? new Date(req.query.endDate)
-      : new Date(new Date().setHours(23, 59, 59, 999));
+    const startDate = safeQueryDate(req.query.startDate) || new Date(new Date().setHours(0, 0, 0, 0));
+    const endDate = safeQueryDate(req.query.endDate) || new Date(new Date().setHours(23, 59, 59, 999));
 
     const match = {
       shopId,
@@ -97,39 +86,35 @@ export async function getExpensesReport(req, res) {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function getReceivablesAndPayables(req, res) {
+export async function getReceivablesAndPayables(req, res, next) {
   try {
     const shopId = req.user.shopId;
     const summary = await getReceivablesAndPayablesSummary(shopId);
     res.json({ success: true, data: summary });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function getInventoryValuationReport(req, res) {
+export async function getInventoryValuationReport(req, res, next) {
   try {
     const shopId = req.user.shopId;
     const valuation = await getInventoryValuation(shopId);
     res.json({ success: true, data: valuation });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }
 
-export async function getFinancialSummary(req, res) {
+export async function getFinancialSummary(req, res, next) {
   try {
     const shopId = req.user.shopId;
-    const startDate = req.query.startDate
-      ? new Date(req.query.startDate)
-      : new Date(new Date().setHours(0, 0, 0, 0));
-    const endDate = req.query.endDate
-      ? new Date(req.query.endDate)
-      : new Date(new Date().setHours(23, 59, 59, 999));
+    const startDate = safeQueryDate(req.query.startDate) || new Date(new Date().setHours(0, 0, 0, 0));
+    const endDate = safeQueryDate(req.query.endDate) || new Date(new Date().setHours(23, 59, 59, 999));
 
     const [profitability, debtSummary] = await Promise.all([
       generateProfitabilityReport(shopId, startDate, endDate),
@@ -152,6 +137,6 @@ export async function getFinancialSummary(req, res) {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    next(error);
   }
 }

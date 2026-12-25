@@ -162,7 +162,7 @@ export async function allocatePaymentToInvoices({
       },
       null,
       queryOptions
-    ).sort({ invoiceDate: 1, _id: 1 });
+    ).sort({ createdAt: 1, _id: 1 });
 
     targetInvoices = unpaidInvoices.map((inv) => ({ invoice: inv, specifiedAmount: null }));
   }
@@ -327,7 +327,8 @@ export async function calculateCustomerAging(shopId, customerId) {
   };
 
   for (const inv of invoices) {
-    const ageDays = Math.floor((now - new Date(inv.invoiceDate)) / (1000 * 60 * 60 * 24));
+    const refDate = inv.invoiceDate || inv.createdAt;
+    const ageDays = Math.floor((now - new Date(refDate)) / (1000 * 60 * 60 * 24));
     const balance = inv.balanceDuePaise;
 
     if (ageDays <= 30) {

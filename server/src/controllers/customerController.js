@@ -21,6 +21,13 @@ import {
   reverseEntrySchema,
   updateCreditLimitSchema,
 } from '../validators/customerValidators.js';
+import {
+  escapeHtml,
+  escapeRegex,
+  isValidObjectId,
+  safeQueryString,
+  safeQueryDate,
+} from '../utils/securityUtils.js';
 
 /**
  * GET /api/v1/customers
@@ -44,8 +51,9 @@ export async function listCustomers(req, res, next) {
       query.active = active === 'true';
     }
 
-    if (search && search.trim()) {
-      const term = search.trim();
+    const searchStr = safeQueryString(search);
+    if (searchStr) {
+      const term = escapeRegex(searchStr);
       query.$or = [
         { name: { $regex: term, $options: 'i' } },
         { phone: { $regex: term, $options: 'i' } },
@@ -209,11 +217,12 @@ export async function getCustomerStatement(req, res, next) {
 
     const query = { shopId, customerId: id };
     const dateQuery = {};
-    if (startDate) dateQuery.$gte = new Date(startDate);
-    if (endDate) {
-      const eDate = new Date(endDate);
-      eDate.setHours(23, 59, 59, 999);
-      dateQuery.$lte = eDate;
+    const parsedStartDate = safeQueryDate(startDate);
+    const parsedEndDate = safeQueryDate(endDate);
+    if (parsedStartDate) dateQuery.$gte = parsedStartDate;
+    if (parsedEndDate) {
+      parsedEndDate.setHours(23, 59, 59, 999);
+      dateQuery.$lte = parsedEndDate;
     }
     if (Object.keys(dateQuery).length > 0) {
       query.createdAt = dateQuery;
@@ -221,11 +230,11 @@ export async function getCustomerStatement(req, res, next) {
 
     // Opening balance before startDate
     let openingBalancePaise = 0;
-    if (startDate) {
+    if (parsedStartDate) {
       const priorEntry = await CustomerLedgerEntry.findOne({
         shopId,
         customerId: id,
-        createdAt: { $lt: new Date(startDate) },
+        createdAt: { $lt: parsedStartDate },
       }).sort({ createdAt: -1, _id: -1 }).lean();
 
       if (priorEntry) {
@@ -265,7 +274,7 @@ export async function getCustomerStatement(req, res, next) {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Customer Credit Statement - ${customer.name}</title>
+  <title>Customer Credit Statement - ${escapeHtml(customer.name)}</title>
   <style>
     @page { size: A4; margin: 12mm; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; color: #111; margin: 0; padding: 15px; }
@@ -303,16 +312,16 @@ export async function getCustomerStatement(req, res, next) {
     </div>
     <div class="statement-info">
       <p><strong>Date Generated:</strong> ${new Date().toLocaleDateString('en-IN')}</p>
-      <p><strong>Period:</strong> ${startDate ? formatDate(startDate) : 'Beginning'} to ${endDate ? formatDate(endDate) : 'Today'}</p>
+      <p><strong>Period:</strong> ${parsedStartDate ? escapeHtml(formatDate(parsedStartDate)) : 'Beginning'} to ${parsedEndDate ? escapeHtml(formatDate(parsedEndDate)) : 'Today'}</p>
     </div>
   </div>
 
   <div class="summary-grid">
     <div class="box">
       <h3>शेतकऱ्याची माहिती / Farmer Details:</h3>
-      <p><strong>Name:</strong> ${customer.name}</p>
-      <p><strong>Mobile:</strong> ${customer.phone || 'N/A'} | <strong>Village:</strong> ${customer.village || 'N/A'}</p>
-      <p><strong>Taluka:</strong> ${customer.taluka || 'राहुरी'} | <strong>Status:</strong> ${customer.active ? 'सक्रिय (Active)' : 'बंद'}</p>
+      <p><strong>Name:</strong> ${escapeHtml(customer.name)}</p>
+      <p><strong>Mobile:</strong> ${escapeHtml(customer.phone || 'N/A')} | <strong>Village:</strong> ${escapeHtml(customer.village || 'N/A')}</p>
+      <p><strong>Taluka:</strong> ${escapeHtml(customer.taluka || 'राहुरी')} | <strong>Status:</strong> ${customer.active ? 'सक्रिय (Active)' : 'बंद'}</p>
     </div>
     <div class="box">
       <h3>खाते स्थिती / Account Standing:</h3>
@@ -335,9 +344,9 @@ export async function getCustomerStatement(req, res, next) {
       </tr>
     </thead>
     <tbody>
-      ${startDate ? `
+      ${parsedStartDate ? `
         <tr style="background: #fdfdfd; font-style: italic;">
-          <td>${formatDate(startDate)}</td>
+          <td>${escapeHtml(formatDate(parsedStartDate))}</td>
           <td>OPENING</td>
           <td>-</td>
           <td>आरंभीची शिल्लक (Opening Balance)</td>
@@ -348,10 +357,10 @@ export async function getCustomerStatement(req, res, next) {
       ` : ''}
       ${entries.map((e) => `
         <tr style="${e.isReversed ? 'text-decoration: line-through; opacity: 0.6;' : ''}">
-          <td>${formatDate(e.createdAt)}</td>
-          <td><span style="font-size: 10px; padding: 2px 4px; background: #eee; border-radius: 3px;">${e.entryType}</span></td>
-          <td style="font-family: monospace;">${e.referenceId || '-'}</td>
-          <td>${e.description}${e.notes ? ` (${e.notes})` : ''}</td>
+          <td>${escapeHtml(formatDate(e.createdAt))}</td>
+          <td><span style="font-size: 10px; padding: 2px 4px; background: #eee; border-radius: 3px;">${escapeHtml(e.entryType)}</span></td>
+          <td style="font-family: monospace;">${escapeHtml(e.referenceId || '-')}</td>
+          <td>${escapeHtml(e.description)}${e.notes ? ` (${escapeHtml(e.notes)})` : ''}</td>
           <td class="text-right ${e.transactionType === 'DEBIT' ? 'debit' : ''}">
             ${e.transactionType === 'DEBIT' ? formatCurrency(e.amountPaise) : '-'}
           </td>
@@ -421,13 +430,16 @@ export async function getCustomerStatement(req, res, next) {
 export async function recordCustomerAccountPayment(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Invalid customer ID format' } });
+    }
     const shopId = req.user.shopId;
 
     const parseResult = customerAccountPaymentSchema.safeParse(req.body);
     if (!parseResult.success) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: parseResult.error.errors[0].message },
+        error: { code: 'VALIDATION_ERROR', message: parseResult.error.issues[0].message },
       });
     }
 
@@ -564,13 +576,16 @@ export async function recordCustomerAccountPayment(req, res, next) {
 export async function recordCustomerAdjustment(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Invalid customer ID format' } });
+    }
     const shopId = req.user.shopId;
 
     const parseResult = customerAdjustmentSchema.safeParse(req.body);
     if (!parseResult.success) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: parseResult.error.errors[0].message },
+        error: { code: 'VALIDATION_ERROR', message: parseResult.error.issues[0].message },
       });
     }
 
@@ -644,13 +659,16 @@ export async function recordCustomerAdjustment(req, res, next) {
 export async function recordOpeningBalance(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Invalid customer ID format' } });
+    }
     const shopId = req.user.shopId;
 
     const parseResult = openingBalanceSchema.safeParse(req.body);
     if (!parseResult.success) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: parseResult.error.errors[0].message },
+        error: { code: 'VALIDATION_ERROR', message: parseResult.error.issues[0].message },
       });
     }
 
@@ -741,13 +759,16 @@ export async function recordOpeningBalance(req, res, next) {
 export async function reverseLedgerEntry(req, res, next) {
   try {
     const { entryId } = req.params;
+    if (!isValidObjectId(entryId)) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Invalid ledger entry ID format' } });
+    }
     const shopId = req.user.shopId;
 
     const parseResult = reverseEntrySchema.safeParse(req.body);
     if (!parseResult.success) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: parseResult.error.errors[0].message },
+        error: { code: 'VALIDATION_ERROR', message: parseResult.error.issues[0].message },
       });
     }
 
@@ -838,13 +859,16 @@ export async function reverseLedgerEntry(req, res, next) {
 export async function updateCustomerCreditLimit(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_ID', message: 'Invalid customer ID format' } });
+    }
     const shopId = req.user.shopId;
 
     const parseResult = updateCreditLimitSchema.safeParse(req.body);
     if (!parseResult.success) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: parseResult.error.errors[0].message },
+        error: { code: 'VALIDATION_ERROR', message: parseResult.error.issues[0].message },
       });
     }
 

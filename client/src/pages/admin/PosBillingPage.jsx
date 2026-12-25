@@ -1143,15 +1143,15 @@ export default function PosBillingPage() {
                         {inv.invoiceNumber}
                       </td>
                       <td className="py-3 px-4 text-slate-500">
-                        {new Date(inv.invoiceDate).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
+                        {new Date(inv.invoiceDate || inv.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
                       </td>
                       <td className="py-3 px-4">
                         <span className="font-semibold text-slate-800">
-                          {inv.customerSnapshot?.name || 'Walk-in'}
+                          {inv.customerName || inv.customerSnapshot?.name || 'Walk-in'}
                         </span>
-                        {inv.customerSnapshot?.village && (
+                        {(inv.customerVillage || inv.customerSnapshot?.village) && (
                           <span className="text-[10px] text-slate-400 block">
-                            {inv.customerSnapshot.village}
+                            {inv.customerVillage || inv.customerSnapshot.village}
                           </span>
                         )}
                       </td>
@@ -1164,27 +1164,27 @@ export default function PosBillingPage() {
                         {formatCurrency(inv.grandTotalPaise)}
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-semibold text-emerald-700">
-                        {formatCurrency(inv.paidPaise)}
+                        {formatCurrency(inv.paidAmountPaise ?? inv.paidPaise)}
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-bold">
-                        <span className={inv.balancePaise > 0 ? 'text-rose-600' : 'text-slate-400'}>
-                          {formatCurrency(inv.balancePaise)}
+                        <span className={(inv.balanceDuePaise ?? inv.balancePaise ?? 0) > 0 ? 'text-rose-600' : 'text-slate-400'}>
+                          {formatCurrency(inv.balanceDuePaise ?? inv.balancePaise)}
                         </span>
                       </td>
                       <td className="py-3 px-4">
                         <Badge
                           variant={
-                            inv.status === 'PAID'
-                              ? 'success'
-                              : inv.status === 'PARTIAL'
-                              ? 'warning'
-                              : inv.status === 'CANCELLED'
+                            inv.status === 'CANCELLED'
                               ? 'default'
+                              : (inv.paymentStatus === 'PAID' || inv.status === 'PAID')
+                              ? 'success'
+                              : (inv.paymentStatus === 'PARTIALLY_PAID' || inv.status === 'PARTIAL')
+                              ? 'warning'
                               : 'danger'
                           }
                           size="sm"
                         >
-                          {inv.status}
+                          {inv.status === 'CANCELLED' ? 'CANCELLED' : (inv.paymentStatus || inv.status)}
                         </Badge>
                       </td>
                       <td className="py-3 px-4 text-right">
@@ -1199,7 +1199,7 @@ export default function PosBillingPage() {
                           </button>
 
                           {/* Record Payment against Outstanding */}
-                          {inv.status !== 'PAID' && inv.status !== 'CANCELLED' && (
+                          {inv.status !== 'CANCELLED' && inv.paymentStatus !== 'PAID' && inv.status !== 'PAID' && (
                             <button
                               onClick={() => setPaymentModalInvoice(inv)}
                               title="Collect Payment"
@@ -1248,7 +1248,7 @@ export default function PosBillingPage() {
             setPaymentModalInvoice(null);
             setFeedback({
               type: 'success',
-              message: `Payment recorded against ${updatedInvoice.invoiceNumber}. Remaining balance: ${formatCurrency(updatedInvoice.balancePaise)}`,
+              message: `Payment recorded against ${updatedInvoice.invoiceNumber}. Remaining balance: ${formatCurrency(updatedInvoice.balanceDuePaise ?? updatedInvoice.balancePaise)}`,
             });
             loadInvoices();
           }}

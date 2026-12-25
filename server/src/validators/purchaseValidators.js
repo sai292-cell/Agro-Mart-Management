@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '../config/zod.js';
 import { PURCHASE_PAYMENT_MODES } from '../models/Purchase.js';
 
 const purchaseItemInputSchema = z.object({

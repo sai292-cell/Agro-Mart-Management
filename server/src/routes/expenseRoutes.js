@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, requireRole, requireSameShop } from '../middleware/authMiddleware.js';
+import { requireDbReady } from '../middleware/dbReady.js';
 import {
   listExpenses,
   createExpense,
@@ -13,6 +14,7 @@ import {
 const router = Router();
 
 // Staff operating expenses endpoints
+router.use(requireDbReady);
 router.use(requireAuth);
 router.use(requireSameShop);
 

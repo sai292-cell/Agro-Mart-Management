@@ -3,9 +3,16 @@ import {
   Supplier,
   SupplierLedgerEntry,
   Payment,
+  PaymentAllocation,
   Purchase,
   AuditLog,
 } from '../models/index.js';
+import {
+  escapeRegex,
+  isValidObjectId,
+  safeQueryString,
+  safeQueryDate,
+} from '../utils/securityUtils.js';
 import {
   createSupplierSchema,
   updateSupplierSchema,
@@ -36,8 +43,9 @@ export async function listSuppliers(req, res, next) {
       query.active = active === 'true';
     }
 
-    if (search && search.trim()) {
-      const term = search.trim();
+    const searchStr = safeQueryString(search);
+    if (searchStr) {
+      const term = escapeRegex(searchStr);
       query.$or = [
         { name: { $regex: term, $options: 'i' } },
         { phone: { $regex: term, $options: 'i' } },
@@ -126,7 +134,7 @@ export async function createSupplier(req, res, next) {
     // Duplicate check for identical supplier name in same shop
     const existing = await Supplier.findOne({
       shopId,
-      name: { $regex: new RegExp(`^${validated.name.trim()}$`, 'i') },
+      name: { $regex: new RegExp(`^${escapeRegex(validated.name.trim())}$`, 'i') },
       active: true,
     });
     if (existing) {
@@ -162,7 +170,7 @@ export async function createSupplier(req, res, next) {
 
     await AuditLog.create({
       shopId,
-      actorUserId: req.user._id,
+      actorUserId: (req.userId || req.user?.id),
       action: 'SUPPLIER_CREATE',
       entityType: 'SUPPLIER',
       entityId: supplier._id.toString(),
@@ -243,7 +251,7 @@ export async function updateSupplier(req, res, next) {
       const existing = await Supplier.findOne({
         _id: { $ne: id },
         shopId,
-        name: { $regex: new RegExp(`^${validated.name.trim()}$`, 'i') },
+        name: { $regex: new RegExp(`^${escapeRegex(validated.name.trim())}$`, 'i') },
         active: true,
       });
       if (existing) {
@@ -275,7 +283,7 @@ export async function updateSupplier(req, res, next) {
 
     await AuditLog.create({
       shopId,
-      actorUserId: req.user._id,
+      actorUserId: (req.userId || req.user?.id),
       action: 'SUPPLIER_UPDATE',
       entityType: 'SUPPLIER',
       entityId: supplier._id.toString(),
@@ -313,14 +321,12 @@ export async function getSupplierStatement(req, res, next) {
       supplierId: id,
     };
 
-    let start = null;
-    let end = null;
-    if (startDate) {
-      start = new Date(startDate);
+    let start = safeQueryDate(startDate);
+    let end = safeQueryDate(endDate);
+    if (start) {
       query.createdAt = { $gte: start };
     }
-    if (endDate) {
-      end = new Date(endDate);
+    if (end) {
       end.setHours(23, 59, 59, 999);
       query.createdAt = { ...(query.createdAt || {}), $lte: end };
     }
@@ -431,7 +437,7 @@ export async function recordSupplierPayment(req, res, next) {
               amountPaise: validated.amountPaise,
               paymentMethod: validated.paymentMethod,
               referenceId: validated.referenceId,
-              receivedBy: req.user._id, // staff recorded
+              receivedBy: (req.userId || req.user?.id), // staff recorded
               status: 'VERIFIED',
               notes: validated.notes,
               idempotencyKey: validated.idempotencyKey || undefined,
@@ -449,7 +455,7 @@ export async function recordSupplierPayment(req, res, next) {
             amountPaise: validated.amountPaise,
             allocations: validated.allocations,
             autoFifo: validated.autoFifo,
-            allocatedBy: req.user._id,
+            allocatedBy: (req.userId || req.user?.id),
           },
           session
         );
@@ -473,7 +479,7 @@ export async function recordSupplierPayment(req, res, next) {
               unallocatedPaise: allocationResult.unallocatedPaise,
               paymentMethod: validated.paymentMethod,
             },
-            recordedBy: req.user._id,
+            recordedBy: (req.userId || req.user?.id),
           },
           session
         );
@@ -483,7 +489,7 @@ export async function recordSupplierPayment(req, res, next) {
           [
             {
               shopId,
-              actorUserId: req.user._id,
+              actorUserId: (req.userId || req.user?.id),
               action: 'SUPPLIER_PAYMENT',
               entityType: 'PAYMENT',
               entityId: payment._id.toString(),
@@ -550,7 +556,7 @@ export async function recordSupplierAdjustment(req, res, next) {
               reason: validated.reason,
               adjustedBy: req.user.name,
             },
-            recordedBy: req.user._id,
+            recordedBy: (req.userId || req.user?.id),
           },
           session
         );
@@ -559,7 +565,7 @@ export async function recordSupplierAdjustment(req, res, next) {
           [
             {
               shopId,
-              actorUserId: req.user._id,
+              actorUserId: (req.userId || req.user?.id),
               action: 'SUPPLIER_ADJUSTMENT',
               entityType: 'SUPPLIER',
               entityId: id,
@@ -637,7 +643,7 @@ export async function recordOpeningBalance(req, res, next) {
               balanceType: validated.balanceType,
               asOfDate: validated.asOfDate || new Date().toISOString(),
             },
-            recordedBy: req.user._id,
+            recordedBy: (req.userId || req.user?.id),
           },
           session
         );
@@ -646,7 +652,7 @@ export async function recordOpeningBalance(req, res, next) {
           [
             {
               shopId,
-              actorUserId: req.user._id,
+              actorUserId: (req.userId || req.user?.id),
               action: 'SUPPLIER_OPENING_BALANCE',
               entityType: 'SUPPLIER',
               entityId: id,
@@ -705,6 +711,7 @@ export async function reverseLedgerEntry(req, res, next) {
     // Counter transaction type: CREDIT reverses DEBIT, DEBIT reverses CREDIT
     const counterType = originalEntry.transactionType === 'CREDIT' ? 'DEBIT' : 'CREDIT';
 
+    const actorUserId = req.userId || req.user?.id;
     const reversalEntry = await withTransaction(
       async (session) => {
         const entry = await recordSupplierLedgerEntry(
@@ -716,6 +723,7 @@ export async function reverseLedgerEntry(req, res, next) {
             amountPaise: originalEntry.amountPaise,
             referenceType: 'REVERSAL',
             referenceId: originalEntry._id.toString(),
+            originalEntryId: originalEntry._id,
             description: `Reversal of ${originalEntry.description}: ${validated.reason}`,
             notes: `Original Entry ID: ${originalEntry._id}`,
             metadata: {
@@ -723,21 +731,23 @@ export async function reverseLedgerEntry(req, res, next) {
               originalType: originalEntry.entryType,
               reason: validated.reason,
             },
-            recordedBy: req.user._id,
+            recordedBy: actorUserId,
           },
           session
         );
 
-        // Mark original entry as reversed
-        originalEntry.isReversed = true;
-        originalEntry.reversedByEntryId = entry._id;
-        await originalEntry.save({ session });
+        // Mark original entry as reversed via allowed updateOne path (save() is blocked by immutability hook)
+        await SupplierLedgerEntry.updateOne(
+          { _id: originalEntry._id, shopId },
+          { $set: { isReversed: true, reversedByEntryId: entry._id } },
+          { session }
+        );
 
         await AuditLog.create(
           [
             {
               shopId,
-              actorUserId: req.user._id,
+              actorUserId,
               action: 'SUPPLIER_LEDGER_REVERSAL',
               entityType: 'SUPPLIER_LEDGER_ENTRY',
               entityId: originalEntry._id.toString(),

@@ -1,13 +1,13 @@
-import { z } from 'zod';
+import { z } from '../config/zod.js';
 
 export const loginSchema = z.object({
   identifier: z
-    .string({ required_error: 'Email or phone number is required' })
+    .string('Email or phone number is required')
     .trim()
     .min(3, 'Identifier must be at least 3 characters')
     .max(120, 'Identifier cannot exceed 120 characters'),
   password: z
-    .string({ required_error: 'Password is required' })
+    .string('Password is required')
     .min(6, 'Password must be at least 6 characters')
     .max(128, 'Password cannot exceed 128 characters'),
   shopId: z.string().optional(),
@@ -16,12 +16,12 @@ export const loginSchema = z.object({
 export const customerRegisterSchema = z
   .object({
     name: z
-      .string({ required_error: 'Full name is required / पूर्ण नाव आवश्यक आहे' })
+      .string('Full name is required / पूर्ण नाव आवश्यक आहे')
       .trim()
       .min(2, 'Name must be at least 2 characters / नाव किमान २ अक्षरांचे असावे')
       .max(100, 'Name cannot exceed 100 characters / नाव १०० अक्षरांपेक्षा जास्त नसावे'),
     phone: z
-      .string({ required_error: 'Mobile number is required / मोबाईल क्रमांक आवश्यक आहे' })
+      .string('Mobile number is required / मोबाईल क्रमांक आवश्यक आहे')
       .trim()
       .refine(
         (val) => {
@@ -41,7 +41,7 @@ export const customerRegisterSchema = z
       .optional()
       .or(z.literal('')),
     password: z
-      .string({ required_error: 'Password is required / पासवर्ड आवश्यक आहे' })
+      .string('Password is required / पासवर्ड आवश्यक आहे')
       .min(8, 'Password must be at least 8 characters / पासवर्ड किमान ८ अक्षरांचा असावा')
       .max(128, 'Password cannot exceed 128 characters')
       .regex(
@@ -49,21 +49,21 @@ export const customerRegisterSchema = z
         'Password must contain at least one uppercase letter, one lowercase letter, and one number / पासवर्डमध्ये किमान एक मोठे अक्षर, एक लहान अक्षर आणि एक अंक असावा'
       ),
     confirmPassword: z
-      .string({ required_error: 'Confirm password is required / पासवर्डची खात्री करा' })
+      .string('Confirm password is required / पासवर्डची खात्री करा')
       .min(8, 'Confirm password must be at least 8 characters')
       .max(128),
     village: z
-      .string({ required_error: 'Village is required / गाव आवश्यक आहे' })
+      .string('Village is required / गाव आवश्यक आहे')
       .trim()
       .min(1, 'Village is required / गाव आवश्यक आहे')
       .max(100, 'Village cannot exceed 100 characters'),
     taluka: z
-      .string({ required_error: 'Taluka is required / तालुका आवश्यक आहे' })
+      .string('Taluka is required / तालुका आवश्यक आहे')
       .trim()
       .min(1, 'Taluka is required / तालुका आवश्यक आहे')
       .max(100, 'Taluka cannot exceed 100 characters'),
     district: z
-      .string({ required_error: 'District is required / जिल्हा आवश्यक आहे' })
+      .string('District is required / जिल्हा आवश्यक आहे')
       .trim()
       .min(1, 'District is required / जिल्हा आवश्यक आहे')
       .max(100, 'District cannot exceed 100 characters'),
@@ -74,11 +74,11 @@ export const customerRegisterSchema = z
       .default('Maharashtra'),
     preferredLanguage: z
       .enum(['mr', 'en'], {
-        errorMap: () => ({ message: 'Preferred language must be Marathi (mr) or English (en)' }),
+        error: 'Preferred language must be Marathi (mr) or English (en)',
       })
       .default('mr'),
     age: z
-      .number({ invalid_type_error: 'Age must be a number' })
+      .number('Age must be a number')
       .int('Age must be a whole number')
       .min(18, 'Age must be at least 18')
       .max(120, 'Age cannot exceed 120')
@@ -86,7 +86,7 @@ export const customerRegisterSchema = z
       .nullable(),
     gender: z
       .enum(['MALE', 'FEMALE', 'OTHER'], {
-        errorMap: () => ({ message: 'Gender must be MALE, FEMALE, or OTHER' }),
+        error: 'Gender must be MALE, FEMALE, or OTHER',
       })
       .optional()
       .nullable(),
@@ -99,12 +99,12 @@ export const customerRegisterSchema = z
 
 export const customerPasswordLoginSchema = z.object({
   farmerId: z
-    .string({ required_error: 'Farmer ID is required / शेतकरी आयडी आवश्यक आहे' })
+    .string('Farmer ID is required / शेतकरी आयडी आवश्यक आहे')
     .trim()
     .min(3, 'Farmer ID must be at least 3 characters')
     .max(50, 'Farmer ID cannot exceed 50 characters'),
   password: z
-    .string({ required_error: 'Password is required / पासवर्ड आवश्यक आहे' })
+    .string('Password is required / पासवर्ड आवश्यक आहे')
     .min(1, 'Password is required / पासवर्ड आवश्यक आहे')
     .max(128, 'Password cannot exceed 128 characters'),
   shopId: z.string().optional(),
@@ -113,7 +113,7 @@ export const customerPasswordLoginSchema = z.object({
 export const ownerResetCustomerPasswordSchema = z
   .object({
     newPassword: z
-      .string({ required_error: 'New password is required' })
+      .string('New password is required')
       .min(8, 'Password must be at least 8 characters')
       .max(128, 'Password cannot exceed 128 characters')
       .regex(
@@ -121,7 +121,7 @@ export const ownerResetCustomerPasswordSchema = z
         'Password must contain at least one uppercase letter, one lowercase letter, and one number'
       ),
     confirmNewPassword: z
-      .string({ required_error: 'Confirm password is required' })
+      .string('Confirm password is required')
       .min(8, 'Confirm password must be at least 8 characters')
       .max(128),
     reason: z
@@ -138,7 +138,7 @@ export const ownerResetCustomerPasswordSchema = z
 
 export const customerLoginRequestSchema = z.object({
   phone: z
-    .string({ required_error: 'Mobile phone number is required' })
+    .string('Mobile phone number is required')
     .trim()
     .min(7, 'Phone number must be at least 7 characters')
     .max(20, 'Phone number cannot exceed 20 characters'),
@@ -147,12 +147,12 @@ export const customerLoginRequestSchema = z.object({
 
 export const customerVerifyOtpSchema = z.object({
   phone: z
-    .string({ required_error: 'Mobile phone number is required' })
+    .string('Mobile phone number is required')
     .trim()
     .min(7)
     .max(20),
   otp: z
-    .string({ required_error: 'OTP code is required' })
+    .string('OTP code is required')
     .trim()
     .min(4, 'OTP must be at least 4 digits')
     .max(8, 'OTP cannot exceed 8 digits'),
@@ -162,7 +162,7 @@ export const customerVerifyOtpSchema = z.object({
 export const createStaffSchema = z
   .object({
     name: z
-      .string({ required_error: 'Staff name is required' })
+      .string('Staff name is required')
       .trim()
       .min(2, 'Name must be at least 2 characters')
       .max(100, 'Name cannot exceed 100 characters'),
@@ -174,7 +174,7 @@ export const createStaffSchema = z
       .max(20, 'Phone cannot exceed 20 digits')
       .optional(),
     password: z
-      .string({ required_error: 'Password is required' })
+      .string('Password is required')
       .min(8, 'Password must be at least 8 characters')
       .max(128, 'Password cannot exceed 128 characters')
       .regex(
@@ -182,7 +182,7 @@ export const createStaffSchema = z
         'Password must contain at least one uppercase letter, one lowercase letter, and one number'
       ),
     role: z.enum(['MANAGER', 'CASHIER'], {
-      errorMap: () => ({ message: 'Privileged role must be MANAGER or CASHIER (OWNER cannot be created here)' }),
+      error: 'Privileged role must be MANAGER or CASHIER (OWNER cannot be created here)',
     }),
   })
   .refine((data) => data.email || data.phone, {
@@ -192,10 +192,10 @@ export const createStaffSchema = z
 
 export const updateStaffRoleSchema = z.object({
   role: z.enum(['MANAGER', 'CASHIER'], {
-    errorMap: () => ({ message: 'Role must be MANAGER or CASHIER' }),
+    error: 'Role must be MANAGER or CASHIER',
   }),
 });
 
 export const updateStaffStatusSchema = z.object({
-  active: z.boolean({ required_error: 'Active status (boolean) is required' }),
+  active: z.boolean('Active status (boolean) is required'),
 });

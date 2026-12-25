@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '../config/zod.js';
 
 export const createCustomerSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
@@ -21,7 +21,7 @@ export const customerAccountPaymentSchema = z.object({
     .int('Amount must be a whole integer in paise')
     .positive('Payment amount must be greater than zero'),
   paymentMethod: z.enum(['CASH', 'UPI'], {
-    errorMap: () => ({ message: 'Payment method must be CASH or UPI' }),
+    error: 'Payment method must be CASH or UPI',
   }),
   referenceId: z.string().trim().max(100).optional(),
   notes: z.string().trim().max(255).optional(),
@@ -38,7 +38,7 @@ export const customerAccountPaymentSchema = z.object({
 
 export const customerAdjustmentSchema = z.object({
   adjustmentType: z.enum(['DEBIT', 'CREDIT'], {
-    errorMap: () => ({ message: 'Adjustment type must be DEBIT or CREDIT' }),
+    error: 'Adjustment type must be DEBIT or CREDIT',
   }),
   amountPaise: z
     .number()
@@ -54,7 +54,7 @@ export const customerAdjustmentSchema = z.object({
 
 export const openingBalanceSchema = z.object({
   balanceType: z.enum(['DEBIT', 'CREDIT'], {
-    errorMap: () => ({ message: 'Balance type must be DEBIT (Farmer owes) or CREDIT (Advance)' }),
+    error: 'Balance type must be DEBIT (Farmer owes) or CREDIT (Advance)',
   }),
   amountPaise: z
     .number()

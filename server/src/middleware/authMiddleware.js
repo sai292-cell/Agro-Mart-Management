@@ -117,12 +117,12 @@ export function requireRole(...allowedRoles) {
  * Ensures authenticated user cannot access or modify resources belonging to another shop
  */
 export function requireSameShop(req, res, next) {
-  const targetShopId = req.params.shopId || req.body.shopId || req.query.shopId;
+  const targetShopId = req.params.shopId || req.body?.shopId || req.query?.shopId;
   if (!targetShopId) {
     return next();
   }
 
-  if (req.user && req.user.shopId.toString() !== targetShopId.toString()) {
+  if (!req.user?.shopId || req.user.shopId.toString() !== targetShopId.toString()) {
     return res.status(403).json({
       success: false,
       error: {
@@ -137,10 +137,14 @@ export function requireSameShop(req, res, next) {
 
 /**
  * Middleware: requireCustomerSelf
- * Restricts customer to their own record while allowing OWNER/MANAGER oversight
+ * Restricts customer to their own record while allowing OWNER/MANAGER/CASHIER oversight
  */
 export function requireCustomerSelf(req, res, next) {
-  const targetCustomerId = req.params.customerId || req.body.customerId || req.query.customerId;
+  const targetCustomerId =
+    req.params.customerId ||
+    req.params.id ||
+    req.body?.customerId ||
+    req.query?.customerId;
 
   if (!req.user) {
     return res.status(401).json({
@@ -149,14 +153,14 @@ export function requireCustomerSelf(req, res, next) {
     });
   }
 
-  // Owner and Manager can view any customer within their shop
+  // Owner, Manager, Cashier can view customer records within their shop
   if (['OWNER', 'MANAGER', 'CASHIER'].includes(req.user.role)) {
     return next();
   }
 
   // If customer, ensure they are requesting only their own customer ID
   if (req.user.role === 'CUSTOMER') {
-    if (!req.user.customerId || (targetCustomerId && req.user.customerId.toString() !== targetCustomerId.toString())) {
+    if (!req.user.customerId || !targetCustomerId || req.user.customerId.toString() !== targetCustomerId.toString()) {
       return res.status(403).json({
         success: false,
         error: {

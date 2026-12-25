@@ -15,6 +15,7 @@ import {
   stockAdjustmentSchema,
   updateBatchStatusSchema,
 } from '../validators/productValidators.js';
+import { escapeRegex, isValidObjectId, safeQueryString, safeQueryDate } from '../utils/securityUtils.js';
 
 /**
  * POST /api/v1/inventory/receipt
@@ -29,7 +30,7 @@ export async function recordStockReceipt(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -215,7 +216,7 @@ export async function recordStockAdjustment(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -357,10 +358,11 @@ export async function getStockOverview(req, res, next) {
     const { categoryId, search, lowStockOnly } = req.query;
 
     const query = { shopId, active: true };
-    if (categoryId) query.categoryId = categoryId;
-    if (search && search.trim()) {
-      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const searchRegex = new RegExp(escaped, 'i');
+    const categoryIdStr = safeQueryString(categoryId);
+    if (categoryIdStr && isValidObjectId(categoryIdStr)) query.categoryId = categoryIdStr;
+    const searchStr = safeQueryString(search);
+    if (searchStr) {
+      const searchRegex = new RegExp(escapeRegex(searchStr), 'i');
       query.$or = [{ nameEn: searchRegex }, { nameMr: searchRegex }, { sku: searchRegex }];
     }
 
@@ -426,8 +428,10 @@ export async function listBatches(req, res, next) {
     const { productId, status, expiringDays } = req.query;
 
     const query = { shopId };
-    if (productId) query.productId = productId;
-    if (status) query.status = status;
+    const productIdStr = safeQueryString(productId);
+    if (productIdStr && isValidObjectId(productIdStr)) query.productId = productIdStr;
+    const statusStr = safeQueryString(status);
+    if (statusStr) query.status = statusStr;
 
     if (expiringDays) {
       const days = parseInt(expiringDays, 10);
@@ -473,6 +477,12 @@ export async function listBatches(req, res, next) {
 export async function updateBatchStatus(req, res, next) {
   try {
     const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid batch ID format' },
+      });
+    }
     const shopId = req.user.shopId;
 
     const parseResult = updateBatchStatusSchema.safeParse(req.body);
@@ -481,7 +491,7 @@ export async function updateBatchStatus(req, res, next) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: parseResult.error.errors[0].message,
+          message: parseResult.error.issues[0].message,
           details: parseResult.error.flatten(),
         },
       });
@@ -556,15 +566,21 @@ export async function listStockMovements(req, res, next) {
     const skip = (pageNum - 1) * limitNum;
 
     const query = { shopId };
-    if (productId) query.productId = productId;
-    if (batchId) query.batchId = batchId;
-    if (movementType) query.movementType = movementType;
-    if (referenceType) query.referenceType = referenceType;
+    const mProductId = safeQueryString(productId);
+    const mBatchId = safeQueryString(batchId);
+    const mType = safeQueryString(movementType);
+    const mRefType = safeQueryString(referenceType);
+    if (mProductId && isValidObjectId(mProductId)) query.productId = mProductId;
+    if (mBatchId && isValidObjectId(mBatchId)) query.batchId = mBatchId;
+    if (mType) query.movementType = mType;
+    if (mRefType) query.referenceType = mRefType;
 
-    if (startDate || endDate) {
+    const parsedStart = safeQueryDate(startDate);
+    const parsedEnd = safeQueryDate(endDate);
+    if (parsedStart || parsedEnd) {
       query.createdAt = {};
-      if (startDate) query.createdAt.$gte = new Date(startDate);
-      if (endDate) query.createdAt.$lte = new Date(endDate);
+      if (parsedStart) query.createdAt.$gte = parsedStart;
+      if (parsedEnd) query.createdAt.$lte = parsedEnd;
     }
 
     const [totalMovements, movements] = await Promise.all([
