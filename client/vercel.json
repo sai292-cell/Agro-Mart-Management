@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/((?!assets/|api/|sprout\\.svg$).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
