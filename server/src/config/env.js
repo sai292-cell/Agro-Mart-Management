@@ -27,8 +27,8 @@ const envSchema = z.object({
   // Development-only testing helpers (Strictly forbidden in production; fails safe to false)
   DEV_ALLOW_TEST_OTP: z.string().default('false').transform((val) => val === 'true'),
 
-  // SMS Gateway Configuration (Fast2SMS, Twilio, or Mock console)
-  SMS_PROVIDER: z.enum(['mock', 'fast2sms', 'twilio']).default('mock'),
+  // SMS Gateway Configuration (Disabled, Mock console, Fast2SMS, or Twilio)
+  SMS_PROVIDER: z.enum(['disabled', 'mock', 'fast2sms', 'twilio']).default('mock'),
   FAST2SMS_API_KEY: z.string().optional().default(''),
   TWILIO_ACCOUNT_SID: z.string().optional().default(''),
   TWILIO_AUTH_TOKEN: z.string().optional().default(''),
@@ -99,9 +99,11 @@ export function validateEnvironmentSafety(config, exitOnError = false) {
       errors.push('DEV_ALLOW_TEST_OTP cannot be enabled in production environment.');
     }
 
-    // 4. SMS Provider cannot be mock in production
-    if (config.SMS_PROVIDER === 'mock') {
-      errors.push('SMS_PROVIDER cannot be set to "mock" in production. Configure a live SMS gateway or disable SMS operations.');
+    // 4. SMS Provider cannot be mock in production ('disabled' is permitted when SMS/OTP is unused)
+    if (config.SMS_PROVIDER === 'disabled') {
+      // SMS explicitly disabled; no gateway credentials required
+    } else if (config.SMS_PROVIDER === 'mock') {
+      errors.push('SMS_PROVIDER cannot be set to "mock" in production. Configure a live SMS gateway or set SMS_PROVIDER=disabled.');
     } else if (config.SMS_PROVIDER === 'fast2sms' && !config.FAST2SMS_API_KEY) {
       errors.push('FAST2SMS_API_KEY is required when SMS_PROVIDER is "fast2sms" in production.');
     } else if (config.SMS_PROVIDER === 'twilio') {

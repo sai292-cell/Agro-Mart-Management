@@ -56,6 +56,15 @@ export async function sendOtpSms(phone, otp) {
   const provider = env.SMS_PROVIDER || 'mock';
   const SMS_TIMEOUT_MS = 10000;
 
+  // 0. Explicitly Disabled Provider (fails closed, never sends SMS or falls back to mock)
+  if (provider === 'disabled') {
+    return {
+      success: false,
+      provider: 'disabled',
+      message: 'SMS service is disabled in this environment.',
+    };
+  }
+
   // 1. Fast2SMS Provider (Indian national SMS route)
   if (provider === 'fast2sms') {
     if (!env.FAST2SMS_API_KEY) {

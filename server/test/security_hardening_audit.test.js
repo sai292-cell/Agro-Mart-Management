@@ -85,6 +85,33 @@ describe('Pre-Deployment Security Hardening & Audit Verification Suite', () => {
       assert.ok(result.errors.some((e) => e.includes('DEV_ALLOW_TEST_OTP')));
     });
 
+    it('accepts SMS_PROVIDER=disabled in production without gateway credentials', () => {
+      const prevUri = process.env.MONGODB_URI;
+      const prevAccess = process.env.JWT_ACCESS_SECRET;
+      const prevRefresh = process.env.JWT_REFRESH_SECRET;
+      process.env.MONGODB_URI = validProdConfig.MONGODB_URI;
+      process.env.JWT_ACCESS_SECRET = validProdConfig.JWT_ACCESS_SECRET;
+      process.env.JWT_REFRESH_SECRET = validProdConfig.JWT_REFRESH_SECRET;
+
+      try {
+        const disabledConfig = {
+          ...validProdConfig,
+          SMS_PROVIDER: 'disabled',
+          FAST2SMS_API_KEY: '',
+          TWILIO_ACCOUNT_SID: '',
+          TWILIO_AUTH_TOKEN: '',
+          TWILIO_FROM_PHONE: '',
+        };
+        const result = validateEnvironmentSafety(disabledConfig, false);
+        assert.equal(result.valid, true);
+        assert.equal(result.errors.length, 0);
+      } finally {
+        process.env.MONGODB_URI = prevUri;
+        process.env.JWT_ACCESS_SECRET = prevAccess;
+        process.env.JWT_REFRESH_SECRET = prevRefresh;
+      }
+    });
+
     it('rejects production config with mock SMS provider', () => {
       const mockSmsConfig = {
         ...validProdConfig,

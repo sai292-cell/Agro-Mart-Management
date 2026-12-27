@@ -10,7 +10,7 @@ Use this checklist immediately before and after deploying to production.
 - [ ] `NODE_ENV` is set to `production`.
 - [ ] `CLIENT_ORIGIN` contains only exact HTTPS production frontend origin(s) — no `*`.
 - [ ] `TRUST_PROXY=true` if behind a reverse proxy (Render, Railway, Nginx, Cloudflare).
-- [ ] `SMS_PROVIDER` is configured (`fast2sms` or `twilio`) with live production credentials (not `mock`).
+- [ ] `SMS_PROVIDER` is explicitly set to `disabled` (if SMS/OTP is unused) or configured (`fast2sms` / `twilio`) with live production credentials — never `mock`.
 
 ## B. Database (MongoDB Atlas)
 - [ ] Production `MONGODB_URI` points to the production MongoDB Atlas replica-set cluster (never `localhost` or dev DB).

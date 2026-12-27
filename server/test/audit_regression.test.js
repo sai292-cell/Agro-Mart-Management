@@ -186,5 +186,19 @@ describe('Audit Regression Test Suite', () => {
       assert.equal(result.success, false);
       assert.equal(result.message.includes('654321'), false);
     });
+
+    it('returns explicit failure without falling back to mock when SMS_PROVIDER is disabled', async () => {
+      const prevProvider = env.SMS_PROVIDER;
+      env.SMS_PROVIDER = 'disabled';
+      try {
+        const result = await sendOtpSms('9822012345', '654321');
+        assert.equal(result.success, false);
+        assert.equal(result.provider, 'disabled');
+        assert.equal(result.message, 'SMS service is disabled in this environment.');
+        assert.equal(result.message.includes('654321'), false);
+      } finally {
+        env.SMS_PROVIDER = prevProvider;
+      }
+    });
   });
 });

@@ -36,7 +36,7 @@ This guide is provider-neutral and applies to any standard Node.js + static fron
 | `AUTH_RATE_LIMIT_WINDOW_MS` | No (default `900000`) | Rate-limit window for auth endpoints (ms) | `900000` |
 | `AUTH_RATE_LIMIT_MAX_REQUESTS` | No (default `10`) | Max auth requests per IP per window | `10` |
 | `DEV_ALLOW_TEST_OTP` | **Yes (`false`)** | Fails safe to `false`; production startup rejects `true` | `false` |
-| `SMS_PROVIDER` | **Yes** | Explicit SMS provider (`fast2sms` or `twilio`). `mock` is rejected in production | `fast2sms` or `twilio` |
+| `SMS_PROVIDER` | **Yes** | Explicit SMS provider (`disabled`, `fast2sms`, or `twilio`). Use `disabled` when SMS/OTP is unused. `mock` is rejected in production | `disabled` |
 | `FAST2SMS_API_KEY` | If `fast2sms` | Fast2SMS production API key | Provider secret |
 | `TWILIO_ACCOUNT_SID` | If `twilio` | Twilio Account SID | Provider secret |
 | `TWILIO_AUTH_TOKEN` | If `twilio` | Twilio Auth Token | Provider secret |
@@ -133,4 +133,4 @@ The script refuses to overwrite or duplicate an existing `OWNER` account and nev
 1. **`i18next` moderate advisory (`GHSA-6jcc-5g8w-32mx`):** Fix requires major upgrade to `i18next@27` (breaking change). Not force-upgraded. Translation files (`en.json`, `mr.json`) are static bundled files, not user input. Plan a controlled `i18next` major upgrade in a future sprint.
 2. **HTML print URL helpers:** `InvoiceReceiptModal.jsx` and `CustomerStatementModal.jsx` use in-app `window.print()` with the authenticated React view. The backend `/invoices/:id/print` and `/customers/:id/statement?format=html` routes require Bearer/cookie auth; if opened directly in a new browser tab, pass auth via a fetch + blob view or avoid direct unauthenticated tab navigation.
 3. **Single-shop `farmerId` uniqueness:** `User.farmerId` has a global unique index while counter sequences are shop-scoped (`FARM-YYYY-XXXXXX`). Safe for single-shop deployment; if expanding to multi-shop hosting, incorporate a shop code prefix into generated `farmerId`.
-4. **SMS / Provider Setup:** Production startup enforces a live `SMS_PROVIDER` (`fast2sms` or `twilio`) and rejects `mock`. Even though farmer login uses Farmer ID + Password without requiring SMS OTP, you must set valid production SMS provider settings (or explicitly adjust `env.js` if you intentionally run without SMS).
+4. **SMS / Provider Setup:** Production startup rejects `mock` (and defaults to `mock` if unset). If SMS/OTP is not used, explicitly set `SMS_PROVIDER=disabled` in production—no Fast2SMS/Twilio credentials are required. All active login, registration, and password-reset flows use passwords and do not depend on SMS.
